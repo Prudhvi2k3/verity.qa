@@ -1,0 +1,80 @@
+{{define "sidebar"}}
+<aside id="app-sidebar" class="v-sidebar">
+  <div class="v-sidebar-brand">
+    <a href="/" aria-label="Verity QA home" class="v-brand-link" hx-get="/" hx-target="#main-content" hx-push-url="true">
+      <span class="v-brand-mark">{{template "icon" "shield-check"}}</span>
+      <span class="v-brand-text v-hide-collapsed v-hide-mobile">verity<span>.qa</span></span>
+    </a>
+    <button id="sidebar-collapse-btn" type="button" aria-label="Collapse sidebar" class="v-icon-btn v-hide-collapsed v-hide-mobile">
+      {{template "icon" "panel-left-close"}}
+    </button>
+  </div>
+
+  <div class="v-sidebar-section">
+    <button type="button" class="v-workspace-btn" aria-label="Workspace selector">
+      <span class="v-workspace-badge">{{.WorkspaceBadge}}</span>
+      <span class="v-workspace-label v-hide-collapsed v-hide-mobile">{{.WorkspaceName}}</span>
+      <span class="v-hide-collapsed v-hide-mobile" style="color:var(--muted-foreground)">{{template "icon" "chevron-down"}}</span>
+    </button>
+  </div>
+
+  <div class="v-nav-group">
+    <p class="v-nav-heading v-hide-collapsed v-hide-mobile">Workspace</p>
+    <nav aria-label="Main navigation" class="v-nav-list">
+      {{range .NavItems}}
+      <a href="{{.Href}}"
+         title="{{.Label}}"
+         {{if eq .Key $.ActiveNav}}aria-current="page"{{end}}
+         class="v-nav-link {{if eq .Key $.ActiveNav}}is-active{{end}}">
+        {{template "icon" .Icon}}
+        <span class="v-hide-collapsed v-hide-mobile">{{.Label}}</span>
+        {{if gt .BadgeCount 0}}
+        <span class="v-nav-badge v-hide-collapsed v-hide-mobile">{{.BadgeCount}}</span>
+        {{end}}
+      </a>
+      {{end}}
+    </nav>
+  </div>
+
+  <div class="v-sidebar-footer">
+    <div class="v-pulse-card v-hide-collapsed v-hide-mobile">
+      <div class="d-flex align-items-center justify-content-between mb-1">
+        <span class="v-pulse-title">Release pulse</span>
+        <span class="v-tone-progress">{{template "icon" "activity"}}</span>
+      </div>
+      <p class="v-pulse-copy">{{.PulseProject}} is at <strong>{{.PulseReadiness}}% readiness</strong>.</p>
+      <a href="{{.PulseHref}}" class="v-pulse-link">Review assessment {{template "icon" "chevron-right"}}</a>
+    </div>
+
+    <a href="/reports" aria-label="Settings" title="Settings" class="v-nav-link">
+      {{template "icon" "settings-2"}}
+      <span class="v-hide-collapsed v-hide-mobile">Settings</span>
+    </a>
+
+    <div class="v-profile-row">
+      <span class="v-avatar v-avatar-md v-avatar-indigo">{{.UserInitials}}</span>
+      <div class="min-w-0 flex-grow-1 v-hide-collapsed v-hide-mobile">
+        <p class="mb-0 text-truncate" style="font-size:12px;font-weight:500;">{{.UserName}}</p>
+        <p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">{{.UserRoleLabel}}</p>
+      </div>
+      <button id="profile-toggle-btn" type="button" aria-label="Profile options" class="v-icon-btn v-hide-collapsed v-hide-mobile">
+        {{template "icon" "chevron-down"}}
+      </button>
+    </div>
+
+    <div id="profile-popover" class="d-none rounded border bg-white p-3 shadow-sm" style="font-size:12px;">
+      <p class="mb-0 fw-medium">{{.UserName}}</p>
+      <p class="mt-1 mb-0" style="color:var(--muted-foreground);">Signed in as {{.UserRoleLabel}}</p>
+      <div class="d-flex align-items-center justify-content-between mt-3 pt-2 border-top">
+        <form method="post" action="/logout" class="m-0">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}" />
+          <button type="submit" class="btn btn-link p-0 text-danger d-inline-flex align-items-center gap-1" style="font-size:12px;text-decoration:none;">
+            {{template "icon" "log-out"}} Sign out
+          </button>
+        </form>
+        <button id="profile-close-btn" type="button" class="btn btn-link p-0" style="font-size:12px;">Close</button>
+      </div>
+    </div>
+  </div>
+</aside>
+{{end}}

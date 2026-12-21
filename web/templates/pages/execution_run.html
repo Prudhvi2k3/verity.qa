@@ -1,0 +1,166 @@
+{{define "content"}}
+<div id="execution-run-content">
+  {{template "execution_run_content" .}}
+</div>
+{{end}}
+
+{{define "execution_run_content"}}
+<div class="mb-3 d-flex align-items-center justify-content-between">
+  <a href="/executions/{{.Instance.ID}}" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
+    {{template "icon" "arrow-left"}} Back to {{.Instance.Name}}
+  </a>
+  <span style="font-size:11px;color:var(--muted-foreground);">
+    Pinned revision: <strong style="color:var(--foreground);">v{{.CaseItem.VersionNumber}}</strong>
+    · Total runs: <strong style="color:var(--foreground);">{{.CaseItem.ExecutionCount}}</strong>
+  </span>
+</div>
+
+<div class="v-page-header">
+  <div class="min-w-0">
+    <p class="v-eyebrow">{{.CaseItem.TestCaseCode}} · {{.CaseItem.CategoryName}}{{if .CaseItem.Module}} · {{.CaseItem.Module}}{{end}} · Pinned v{{.CaseItem.VersionNumber}}</p>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <h1 class="v-page-title">{{.CaseItem.Title}}</h1>
+      <span class="v-sev-badge {{severityClass .CaseItem.Priority}}">{{.CaseItem.Priority}}</span>
+      <span class="v-status-badge {{statusClass .CaseItem.LatestStatus}}"><span class="v-status-dot"></span>{{.CaseItem.LatestStatus}}</span>
+    </div>
+    {{if .CaseItem.Description}}<p class="v-page-desc">{{.CaseItem.Description}}</p>{{end}}
+  </div>
+</div>
+
+{{if .Notice}}
+<div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>
+{{end}}
+{{if .Error}}
+<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+{{end}}
+
+<div class="v-grid-health" style="margin-top:0;">
+  <!-- Pinned Specification & Ordered Steps -->
+  <section class="v-panel">
+    <div class="v-panel-header">
+      <div>
+        <h2 class="v-panel-title">Test specification (v{{.CaseItem.VersionNumber}})</h2>
+        <p class="v-panel-subtitle">Assigned to: {{if .CaseItem.AssigneeName}}{{.CaseItem.AssigneeName}}{{else}}Unassigned{{end}}</p>
+      </div>
+    </div>
+    <div class="p-3 d-flex flex-column gap-3" style="font-size:12px;">
+      <div>
+        <h3 class="fw-semibold mb-1" style="font-size:12px;">Preconditions</h3>
+        <p class="mb-0" style="color:var(--muted-foreground);">{{if .CaseItem.Preconditions}}{{.CaseItem.Preconditions}}{{else}}None specified.{{end}}</p>
+      </div>
+      <div>
+        <h3 class="fw-semibold mb-1" style="font-size:12px;">Test inputs / data</h3>
+        <p class="mb-0" style="color:var(--muted-foreground);">{{if .CaseItem.TestInputs}}{{.CaseItem.TestInputs}}{{else}}None specified.{{end}}</p>
+      </div>
+      <div>
+        <h3 class="fw-semibold mb-2" style="font-size:12px;">Ordered test steps</h3>
+        <ol class="list-unstyled d-flex flex-column gap-2 mb-0">
+          {{range $idx, $step := .CaseItem.Steps}}
+          <li class="d-flex align-items-start gap-2">
+            <span class="d-inline-flex align-items-center justify-content-center rounded-circle flex-shrink-0 fw-medium"
+                  style="width:20px;height:20px;font-size:10px;background-color:var(--muted);">{{add $idx 1}}</span>
+            <span style="color:var(--muted-foreground);line-height:1.5;">{{$step}}</span>
+          </li>
+          {{end}}
+        </ol>
+      </div>
+      <div class="rounded p-3" style="background-color:color-mix(in oklch, var(--muted) 55%, transparent);">
+        <h3 class="fw-semibold mb-1" style="font-size:12px;">Expected result</h3>
+        <p class="mb-0" style="color:var(--muted-foreground);">{{.CaseItem.ExpectedResult}}</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Record Execution Form -->
+  <section class="v-panel">
+    <div class="v-panel-header">
+      <div>
+        <h2 class="v-panel-title">Record execution result</h2>
+        <p class="v-panel-subtitle">Each submission appends a new historical execution record.</p>
+      </div>
+    </div>
+    {{if .CanExecute}}
+    <form method="post"
+          action="/executions/{{.Instance.ID}}/cases/{{.CaseItem.ID}}/run"
+          enctype="multipart/form-data"
+          hx-post="/executions/{{.Instance.ID}}/cases/{{.CaseItem.ID}}/run"
+          hx-encoding="multipart/form-data"
+          hx-target="#execution-run-content"
+          hx-swap="innerHTML"
+          class="p-3 d-flex flex-column gap-3">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <div>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Execution status</label>
+        <select name="status" required class="form-select form-select-sm" style="height:36px;">
+          {{range .ExecStatues}}
+          <option value="{{.}}" {{if eq . $.CaseItem.LatestStatus}}selected{{end}}>{{.}}</option>
+          {{end}}
+        </select>
+      </div>
+      <div>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Actual result</label>
+        <textarea name="actual_result" rows="2" placeholder="Describe what actually happened during execution" class="form-control form-control-sm"></textarea>
+      </div>
+      <div>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Execution notes</label>
+        <textarea name="notes" rows="2" placeholder="Environment details, observations, or blockers" class="form-control form-control-sm"></textarea>
+      </div>
+      <div>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Attach evidence (optional, max 10 MB)</label>
+        <input name="evidence" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
+        <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Allowed: PNG, JPG, GIF, WEBP, PDF, TXT, LOG, CSV, JSON, MD</p>
+      </div>
+      <button type="submit" class="v-btn-primary-sm justify-content-center" style="height:36px;">
+        Save execution record
+      </button>
+    </form>
+    {{else}}
+    <div class="p-3" style="font-size:12px;color:var(--muted-foreground);">
+      Read-only view. Only the assigned QA engineer, QA lead, project owner, or administrator can record execution results.
+    </div>
+    {{end}}
+  </section>
+</div>
+
+<!-- Execution History -->
+<section class="v-panel mt-3">
+  <div class="v-panel-header">
+    <div>
+      <h2 class="v-panel-title">Execution history ({{len .History}})</h2>
+      <p class="v-panel-subtitle">Preserved audit trail of all execution attempts for this assignment</p>
+    </div>
+  </div>
+  <div class="v-divide-y">
+    {{range .History}}
+    <div class="p-3">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="d-flex align-items-center gap-2">
+          <span class="v-avatar {{avatarClass .ExecutorTone}}" style="width:24px;height:24px;font-size:9px;">{{.ExecutorInit}}</span>
+          <span class="fw-medium" style="font-size:12px;">{{.ExecutorName}}</span>
+          <span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span>
+          <span style="font-size:10px;color:var(--muted-foreground);">on v{{.VersionNumber}}</span>
+        </div>
+        <span style="font-size:10px;color:var(--muted-foreground);">{{.ExecutedAt.Format "Jan 2, 2006 15:04"}}</span>
+      </div>
+      {{if .ActualResult}}
+      <p class="mt-2 mb-0" style="font-size:12px;"><strong>Actual:</strong> <span style="color:var(--muted-foreground);">{{.ActualResult}}</span></p>
+      {{end}}
+      {{if .Notes}}
+      <p class="mt-1 mb-0" style="font-size:12px;"><strong>Notes:</strong> <span style="color:var(--muted-foreground);">{{.Notes}}</span></p>
+      {{end}}
+      {{if .Evidence}}
+      <div class="mt-2 d-flex flex-wrap gap-2">
+        {{range .Evidence}}
+        <a href="/executions/evidence/{{.ID}}" class="v-btn-xs">
+          {{.Code}} · {{.FileName}}
+        </a>
+        {{end}}
+      </div>
+      {{end}}
+    </div>
+    {{else}}
+    <div class="p-4 text-center" style="font-size:12px;color:var(--muted-foreground);">No execution attempts recorded yet.</div>
+    {{end}}
+  </div>
+</section>
+{{end}}

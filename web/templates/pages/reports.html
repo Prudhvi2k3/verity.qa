@@ -1,0 +1,194 @@
+{{define "content"}}
+<div class="v-page-header">
+  <div class="min-w-0">
+    <p class="v-eyebrow">Analytics</p>
+    <h1 class="v-page-title">Reports &amp; analytics</h1>
+    <p class="v-page-desc">Live PostgreSQL-backed testing summaries, defect metrics, and QA workload.</p>
+  </div>
+</div>
+
+<form class="d-flex flex-wrap align-items-center gap-2 mb-3"
+      hx-get="/reports"
+      hx-target="#reports-body"
+      hx-trigger="change from:find select, change from:find input">
+  <select name="project" class="v-filter-select" aria-label="Filter by project">
+    <option value="0">All projects</option>
+    {{range .Projects}}
+    <option value="{{.ID}}" {{if eq $.Filter.ProjectID .ID}}selected{{end}}>{{.Name}}</option>
+    {{end}}
+  </select>
+  <select name="instance" class="v-filter-select" aria-label="Filter by testing instance">
+    <option value="0">All testing instances</option>
+    {{range .Instances}}
+    <option value="{{.ID}}" {{if eq $.Filter.InstanceID .ID}}selected{{end}}>{{.Name}}</option>
+    {{end}}
+  </select>
+  <input type="date" name="from" value="{{.FromStr}}" class="v-filter-select" aria-label="From date" />
+  <input type="date" name="to" value="{{.ToStr}}" class="v-filter-select" aria-label="To date" />
+</form>
+
+<div id="reports-body">
+  {{template "reports_body" .}}
+</div>
+{{end}}
+
+{{define "reports_body"}}
+{{if .Error}}
+<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+{{end}}
+
+<!-- Top Totals -->
+<div class="v-metrics-grid mb-3">
+  <div class="v-metric-card">
+    <p class="v-metric-label">Total executions</p>
+    <p class="v-metric-value">{{.Report.TotalExecuted}}</p>
+    <p class="v-metric-foot">Recorded runs in scope</p>
+  </div>
+  <div class="v-metric-card">
+    <p class="v-metric-label">Passed runs</p>
+    <p class="v-metric-value v-tone-pass">{{.Report.TotalPassed}}</p>
+    <p class="v-metric-foot">Successful verifications</p>
+  </div>
+  <div class="v-metric-card">
+    <p class="v-metric-label">Failed / Blocked</p>
+    <p class="v-metric-value v-tone-fail">{{.Report.TotalFailed}} / {{.Report.TotalBlocked}}</p>
+    <p class="v-metric-foot">Requires triage or retest</p>
+  </div>
+  <div class="v-metric-card">
+    <p class="v-metric-label">Open defects</p>
+    <p class="v-metric-value v-tone-blocked">{{.Report.TotalOpenDefects}}</p>
+    <p class="v-metric-foot">Non-closed issues in scope</p>
+  </div>
+</div>
+
+<!-- Project-wise Summary -->
+<div class="v-table-wrap mb-3">
+  <div class="border-bottom px-3 py-2">
+    <span class="fw-semibold" style="font-size:12px;">Project-wise testing summary</span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Project</th>
+          <th>Instances</th>
+          <th>Assigned</th>
+          <th>Passed</th>
+          <th>Failed</th>
+          <th>Blocked</th>
+          <th>In prog / Not run</th>
+          <th>Completion</th>
+          <th>Open defects</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Report.ProjectSummaries}}
+        <tr>
+          <td><a href="/projects/{{.ProjectID}}" class="fw-semibold">{{.ProjectName}}</a> <span style="font-size:10px;color:var(--muted-foreground);">({{.ProjectCode}})</span></td>
+          <td>{{.Instances}}</td>
+          <td>{{.TotalCases}}</td>
+          <td class="v-tone-pass">{{.Passed}}</td>
+          <td class="v-tone-fail">{{.Failed}}</td>
+          <td class="v-tone-blocked">{{.Blocked}}</td>
+          <td style="color:var(--muted-foreground);">{{.InProgress}} / {{.NotRun}}</td>
+          <td style="min-width:110px;">
+            <div class="d-flex align-items-center gap-2">
+              <div class="v-progress-track flex-grow-1"><div class="v-progress-fill" style="width:{{.CompletionPct}}%;"></div></div>
+              <span style="font-size:11px;">{{.CompletionPct}}%</span>
+            </div>
+          </td>
+          <td>{{.OpenDefects}}</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="9" class="text-center py-4" style="color:var(--muted-foreground);">No project data in scope.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Testing Instance Summary -->
+<div class="v-table-wrap mb-3">
+  <div class="border-bottom px-3 py-2">
+    <span class="fw-semibold" style="font-size:12px;">Testing instance execution summary</span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Instance</th>
+          <th>Project</th>
+          <th>Build / Env</th>
+          <th>Status</th>
+          <th>Cases</th>
+          <th>P / F / B</th>
+          <th>Completion</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Report.InstanceSummaries}}
+        <tr>
+          <td><a href="/executions/{{.InstanceID}}" class="fw-semibold">{{.InstanceName}}</a></td>
+          <td>{{.ProjectName}}</td>
+          <td style="color:var(--muted-foreground);">{{if .BuildVersion}}{{.BuildVersion}}{{else}}—{{end}} · {{if .Environment}}{{.Environment}}{{else}}—{{end}}</td>
+          <td><span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span></td>
+          <td>{{.TotalCases}}</td>
+          <td><span class="v-tone-pass">{{.Passed}}</span> / <span class="v-tone-fail">{{.Failed}}</span> / <span class="v-tone-blocked">{{.Blocked}}</span></td>
+          <td>{{.CompletionPct}}%</td>
+        </tr>
+        {{else}}
+        <tr><td colspan="7" class="text-center py-4" style="color:var(--muted-foreground);">No testing instances in scope.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Defect Stats, QA Workload & Daily Trends -->
+<div class="v-grid-health" style="margin-top:0;">
+  <section class="v-panel p-3">
+    <h2 class="v-panel-title mb-2">Defect breakdown</h2>
+    <p class="mb-1 text-uppercase" style="font-size:10px;color:var(--muted-foreground);font-weight:600;">By severity</p>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      {{range .Report.DefectsBySeverity}}
+      <span class="v-sev-badge {{severityClass .Label}}">{{.Label}}: {{.Count}}</span>
+      {{end}}
+    </div>
+    <p class="mb-1 text-uppercase" style="font-size:10px;color:var(--muted-foreground);font-weight:600;">By status</p>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      {{range .Report.DefectsByStatus}}
+      <span class="v-status-badge {{statusClass .Label}}"><span class="v-status-dot"></span>{{.Label}}: {{.Count}}</span>
+      {{end}}
+    </div>
+
+    <p class="mb-1 text-uppercase border-top pt-2" style="font-size:10px;color:var(--muted-foreground);font-weight:600;">Execution trends</p>
+    <div class="v-divide-y">
+      {{range .Report.Trends}}
+      <div class="d-flex align-items-center justify-content-between py-1" style="font-size:11px;">
+        <span class="fw-medium">{{.DateLabel}}</span>
+        <span>{{.Total}} runs (<span class="v-tone-pass">{{.Passed}}P</span> · <span class="v-tone-fail">{{.Failed}}F</span> · <span class="v-tone-blocked">{{.Blocked}}B</span>)</span>
+      </div>
+      {{else}}
+      <p class="mb-0 py-2" style="font-size:11px;color:var(--muted-foreground);">No historical execution runs in selected date range.</p>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="v-panel p-3">
+    <h2 class="v-panel-title mb-2">QA engineer workload</h2>
+    <div class="v-divide-y">
+      {{range .Report.Workloads}}
+      <div class="d-flex align-items-center justify-content-between py-2" style="font-size:12px;">
+        <div class="d-flex align-items-center gap-2">
+          <span class="v-avatar {{avatarClass .Tone}}" style="width:24px;height:24px;font-size:9px;">{{.Initials}}</span>
+          <span class="fw-medium">{{.FullName}}</span>
+        </div>
+        <span style="color:var(--muted-foreground);">{{.Completed}}/{{.Assigned}} completed (<span class="v-tone-pass">{{.Passed}}P</span> · <span class="v-tone-fail">{{.Failed}}F</span>)</span>
+      </div>
+      {{else}}
+      <p class="mb-0 py-3 text-center" style="font-size:11px;color:var(--muted-foreground);">No assigned test cases in scope.</p>
+      {{end}}
+    </div>
+  </section>
+</div>
+{{end}}

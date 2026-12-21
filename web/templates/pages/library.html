@@ -1,0 +1,284 @@
+{{define "content"}}
+{{template "library_content" .}}
+{{end}}
+
+{{define "library_content"}}
+<div id="library-content">
+  <div class="v-page-header">
+    <div class="min-w-0">
+      <p class="v-eyebrow">Reusable quality assets</p>
+      <h1 class="v-page-title">Test case library</h1>
+      <p class="v-page-desc">Maintain approved test cases, immutable revisions, and reusable coverage across projects.</p>
+    </div>
+    {{if .CanManage}}
+    <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <button type="button" class="v-btn-outline-sm" data-bs-toggle="modal" data-bs-target="#createCategoryModal">
+        {{template "icon" "plus"}} New category
+      </button>
+      <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createTestCaseModal">
+        {{template "icon" "plus"}} Create test case
+      </button>
+    </div>
+    {{end}}
+  </div>
+
+  <!-- 4 Summary Cards -->
+  <div class="v-metrics-grid mb-3">
+    <div class="v-metric-card" style="padding:12px 16px;">
+      <p class="v-metric-label">Total test cases</p>
+      <p class="mt-1 mb-0 fw-semibold" style="font-size:20px;letter-spacing:-0.03em;">{{.Summary.Total}}</p>
+      <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Reusable catalogue</p>
+    </div>
+    <div class="v-metric-card" style="padding:12px 16px;">
+      <p class="v-metric-label">Approved</p>
+      <p class="mt-1 mb-0 fw-semibold v-tone-pass" style="font-size:20px;letter-spacing:-0.03em;">{{.Summary.Approved}}</p>
+      <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Ready to execute</p>
+    </div>
+    <div class="v-metric-card" style="padding:12px 16px;">
+      <p class="v-metric-label">In review</p>
+      <p class="mt-1 mb-0 fw-semibold v-tone-progress" style="font-size:20px;letter-spacing:-0.03em;">{{.Summary.InReview}}</p>
+      <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Awaiting sign-off</p>
+    </div>
+    <div class="v-metric-card" style="padding:12px 16px;">
+      <p class="v-metric-label">Drafts</p>
+      <p class="mt-1 mb-0 fw-semibold" style="font-size:20px;letter-spacing:-0.03em;">{{.Summary.Draft}}</p>
+      <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Being prepared</p>
+    </div>
+  </div>
+
+  {{if .Notice}}
+  <div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>
+  {{end}}
+  {{if .Error}}
+  <div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+  {{end}}
+
+  <!-- Search, Filters & Sort -->
+  <form id="library-filter-form"
+        class="d-flex flex-wrap align-items-center gap-2 mb-3"
+        hx-get="/library"
+        hx-target="#library-table"
+        hx-trigger="input changed delay:250ms from:find input, change from:find select">
+    <div class="position-relative flex-grow-1" style="min-width:220px;max-width:340px;">
+      <span class="v-search-icon">{{template "icon" "search"}}</span>
+      <input type="search" name="q" value="{{.Filter.Query}}" placeholder="Search ID, title, or module..." class="v-filter-input w-100" aria-label="Search test cases" />
+    </div>
+    <select name="category" class="v-filter-select" aria-label="Filter by category">
+      <option value="0">All categories</option>
+      {{range .Categories}}
+      <option value="{{.ID}}" {{if eq $.Filter.CategoryID .ID}}selected{{end}}>{{.Name}}</option>
+      {{end}}
+    </select>
+    <select name="priority" class="v-filter-select" aria-label="Filter by priority">
+      <option value="">All priorities</option>
+      {{range .Priorities}}
+      <option value="{{.}}" {{if eq $.Filter.Priority .}}selected{{end}}>{{.}} priority</option>
+      {{end}}
+    </select>
+    <select name="status" class="v-filter-select" aria-label="Filter by status">
+      <option value="">All statuses</option>
+      {{range .Statuses}}
+      <option value="{{.}}" {{if eq $.Filter.Status .}}selected{{end}}>{{.}}</option>
+      {{end}}
+    </select>
+    <select name="sort" class="v-filter-select ms-auto" aria-label="Sort test cases">
+      <option value="updated" {{if eq .Filter.SortBy "updated"}}selected{{end}}>Recently updated</option>
+      <option value="name" {{if eq .Filter.SortBy "name"}}selected{{end}}>Name A–Z</option>
+      <option value="priority" {{if eq .Filter.SortBy "priority"}}selected{{end}}>Priority</option>
+    </select>
+  </form>
+
+  <div id="library-table">
+    {{template "library_table" .}}
+  </div>
+</div>
+
+{{if .CanManage}}
+<!-- Create Test Case Modal -->
+<div class="modal fade" id="createTestCaseModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold">Create reusable test case</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Creates a reusable test case with an initial immutable v1 revision.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/library" hx-target="#library-content" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div class="row g-2">
+            <div class="col-8">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Test case title</label>
+              <input name="title" required placeholder="e.g. Create a new workspace" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Code (optional)</label>
+              <input name="code" placeholder="Auto (TC-XXXX)" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <input name="description" placeholder="Short summary of what this test verifies" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div class="row g-2">
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Category</label>
+              <select name="category_id" required class="form-select form-select-sm" style="height:36px;">
+                {{range .Categories}}
+                <option value="{{.ID}}">{{.Name}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-3">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Module</label>
+              <input name="module" placeholder="e.g. Billing" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-3">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Priority</label>
+              <select name="priority" class="form-select form-select-sm" style="height:36px;">
+                {{range .Priorities}}
+                <option value="{{.}}" {{if eq . "Medium"}}selected{{end}}>{{.}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-2">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Status</label>
+              <select name="status" class="form-select form-select-sm" style="height:36px;">
+                <option value="Draft">Draft</option>
+                <option value="In review">In review</option>
+                <option value="Approved">Approved</option>
+              </select>
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Preconditions</label>
+              <textarea name="preconditions" rows="2" placeholder="Required setup before execution" class="form-control form-control-sm"></textarea>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Test inputs / data</label>
+              <textarea name="test_inputs" rows="2" placeholder="Sample inputs or credentials" class="form-control form-control-sm"></textarea>
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Ordered test steps (one step per line)</label>
+            <textarea name="steps" rows="4" required placeholder="1. Open the workspace switcher&#10;2. Click Create workspace&#10;3. Enter a unique name and confirm" class="form-control form-control-sm"></textarea>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Expected result</label>
+            <textarea name="expected_result" rows="2" required placeholder="Describe the expected outcome" class="form-control form-control-sm"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Add test case</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Create Category Modal -->
+<div class="modal fade" id="createCategoryModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-6 fw-semibold">Create test category</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/library/categories" hx-target="#library-content" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Category name</label>
+            <input name="name" required placeholder="e.g. API & integrations" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <input name="description" placeholder="Scope of test cases in this suite" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">Create category</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "library_table"}}
+<div class="v-table-wrap">
+  <div class="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
+    <div class="d-flex align-items-center gap-2">
+      <span style="color:var(--primary);">{{template "icon" "book-open-check"}}</span>
+      <span class="fw-semibold" style="font-size:12px;">Test case catalogue</span>
+    </div>
+    <span style="font-size:10px;color:var(--muted-foreground);">{{.Result.TotalCount}} results</span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Test case</th>
+          <th>Category</th>
+          <th>Module</th>
+          <th>Priority</th>
+          <th>Version</th>
+          <th>Status</th>
+          <th>Last updated</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Result.Items}}
+        <tr>
+          <td>
+            <a href="/library/{{.ID}}" class="d-block">
+              <span class="d-block fw-semibold">{{.Title}}</span>
+              <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.Code}}</span>
+            </a>
+          </td>
+          <td>{{.CategoryName}}</td>
+          <td style="color:var(--muted-foreground);">{{.Module}}</td>
+          <td><span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span></td>
+          <td style="color:var(--muted-foreground);">v{{.CurrentVersionNumber}}</td>
+          <td><span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span></td>
+          <td style="color:var(--muted-foreground);white-space:nowrap;">{{.UpdatedAt.Format "Jan 2, 2006"}}</td>
+          <td class="text-end">
+            <a href="/library/{{.ID}}" aria-label="View {{.Code}}" class="v-icon-btn">{{template "icon" "arrow-right"}}</a>
+          </td>
+        </tr>
+        {{else}}
+        <tr>
+          <td colspan="8" class="text-center py-5" style="color:var(--muted-foreground);">
+            No test cases match the selected filters.
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Pagination -->
+  <div class="d-flex align-items-center justify-content-between border-top px-3 py-2" style="font-size:11px;color:var(--muted-foreground);">
+    <span>Page {{.Result.Page}} of {{.Result.TotalPages}} · {{.Result.TotalCount}} total</span>
+    <div class="d-flex align-items-center gap-2">
+      {{if gt .Result.Page 1}}
+      <button type="button" class="v-btn-xs"
+              hx-get="/library?q={{.Filter.Query}}&category={{.Filter.CategoryID}}&priority={{.Filter.Priority}}&status={{.Filter.Status}}&sort={{.Filter.SortBy}}&page={{sub .Result.Page 1}}"
+              hx-target="#library-table">Previous</button>
+      {{end}}
+      {{if lt .Result.Page .Result.TotalPages}}
+      <button type="button" class="v-btn-xs"
+              hx-get="/library?q={{.Filter.Query}}&category={{.Filter.CategoryID}}&priority={{.Filter.Priority}}&status={{.Filter.Status}}&sort={{.Filter.SortBy}}&page={{add .Result.Page 1}}"
+              hx-target="#library-table">Next</button>
+      {{end}}
+    </div>
+  </div>
+</div>
+{{end}}

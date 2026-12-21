@@ -1,0 +1,195 @@
+{{define "content"}}
+{{template "page_header" .Header}}
+
+<!-- 4 Metric Cards -->
+<div class="v-metrics-grid">
+  {{range .Metrics}}
+  <div class="v-metric-card">
+    <div class="v-metric-top">
+      <p class="v-metric-label">{{.Label}}</p>
+      <span style="color:var(--muted-foreground)">{{template "icon" .Icon}}</span>
+    </div>
+    <p class="v-metric-value {{metricTone .Tone}}">{{.Value}}</p>
+    <div class="v-metric-foot">
+      <span class="{{if .Change}}{{metricTone .Tone}}{{end}}">
+        {{if eq .Trend "down"}}{{template "icon" "arrow-down-right"}}{{else if eq .Trend "up"}}{{template "icon" "arrow-up-right"}}{{else}}{{template "icon" "minus"}}{{end}}
+      </span>
+      {{if .Change}}<span class="fw-medium {{metricTone .Tone}}">{{.Change}}</span>{{end}}
+      <span>{{.Note}}</span>
+    </div>
+  </div>
+  {{end}}
+</div>
+
+<!-- Execution Health + Open Defects by Severity -->
+<div class="v-grid-health">
+  <section class="v-panel">
+    <div class="v-panel-header">
+      <div>
+        <h2 class="v-panel-title">Execution health</h2>
+        <p class="v-panel-subtitle">Test results over the last 7 days</p>
+      </div>
+      <button type="button" class="v-panel-action">{{.Execution.PeriodLabel}} <span aria-hidden="true">⌄</span></button>
+    </div>
+    <div class="px-3 pb-3 pt-3">
+      <div class="mb-3 d-flex flex-wrap align-items-end justify-content-between gap-2">
+        <div>
+          <p class="mb-0 fw-semibold" style="font-size:28px;letter-spacing:-0.04em;">
+            {{.Execution.PassRate}}
+            <span class="ms-1 align-middle fw-medium v-tone-pass" style="font-size:11px;">{{.Execution.Delta}}</span>
+          </p>
+          <p class="mb-0" style="font-size:11px;color:var(--muted-foreground);">Pass rate across all executions</p>
+        </div>
+        <div class="d-flex gap-3" style="font-size:10px;color:var(--muted-foreground);">
+          <span class="d-inline-flex align-items-center gap-1"><i class="d-inline-block rounded-1 v-bg-pass" style="width:8px;height:8px;"></i>Passed</span>
+          <span class="d-inline-flex align-items-center gap-1"><i class="d-inline-block rounded-1 v-bg-fail" style="width:8px;height:8px;"></i>Failed</span>
+          <span class="d-inline-flex align-items-center gap-1"><i class="d-inline-block rounded-1 v-bg-blocked" style="width:8px;height:8px;"></i>Blocked</span>
+        </div>
+      </div>
+
+      <div class="v-chart-bars">
+        {{range .Execution.Days}}
+        <div class="v-chart-col">
+          <div class="v-chart-stack">
+            <div class="v-bg-blocked" style="height:{{.Blocked}}%;"></div>
+            <div class="v-bg-fail" style="height:{{.Failed}}%;"></div>
+            <div class="v-bg-pass" style="height:{{.Passed}}%;"></div>
+          </div>
+          <span class="v-chart-day">{{.Day}}</span>
+        </div>
+        {{end}}
+      </div>
+
+      <div class="v-chart-totals">
+        <div>
+          <p class="mb-0 fw-semibold" style="font-size:14px;">{{.Execution.Executed}}</p>
+          <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Executed</p>
+        </div>
+        <div>
+          <p class="mb-0 fw-semibold v-tone-pass" style="font-size:14px;">{{.Execution.Passed}}</p>
+          <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Passed</p>
+        </div>
+        <div>
+          <p class="mb-0 fw-semibold v-tone-fail" style="font-size:14px;">{{.Execution.Failed}}</p>
+          <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Failed</p>
+        </div>
+        <div>
+          <p class="mb-0 fw-semibold v-tone-blocked" style="font-size:14px;">{{.Execution.Blocked}}</p>
+          <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Blocked</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="v-panel">
+    <div class="v-panel-header">
+      <div>
+        <h2 class="v-panel-title">Open defects by severity</h2>
+        <p class="v-panel-subtitle">Across active projects</p>
+      </div>
+      <a href="/defects" class="v-panel-action">View all</a>
+    </div>
+    <div class="d-flex flex-column gap-3 p-3">
+      {{range .SeverityBars}}
+      <div>
+        <div class="d-flex align-items-center justify-content-between mb-1">
+          <span class="fw-medium" style="font-size:12px;">{{.Name}}</span>
+          <span style="font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted-foreground);">{{.Count}}</span>
+        </div>
+        <div class="v-progress-track">
+          <div class="v-progress-fill {{.ColorClass}}" style="width:{{clampPct .WidthPct}}%;"></div>
+        </div>
+      </div>
+      {{end}}
+      <div class="v-critical-alert mt-1">
+        {{template "icon" "circle-x"}}
+        <span><b>4 critical defects</b> {{.CriticalAlertText}}</span>
+        <span class="ms-auto">{{template "icon" "arrow-up-right"}}</span>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Recent Activity + Projects Requiring Attention + Upcoming Release Assessments -->
+<div class="v-grid-bottom">
+  <section class="v-panel">
+    <div class="v-panel-header">
+      <div>
+        <h2 class="v-panel-title">Recent activity</h2>
+        <p class="v-panel-subtitle">Latest updates from your QA teams</p>
+      </div>
+      <button type="button" class="v-panel-action v-panel-action-muted">View activity log</button>
+    </div>
+    <div class="v-divide-y">
+      {{range .Activity}}
+      <div class="d-flex align-items-center gap-3 px-3 py-3">
+        <span class="v-avatar {{avatarClass .Tone}}">{{.Initials}}</span>
+        <div class="min-w-0 flex-grow-1">
+          <p class="mb-0 text-truncate" style="font-size:12px;">
+            <span class="fw-medium">{{.Name}}</span>
+            <span style="color:var(--muted-foreground);">{{.Action}}</span>
+            <span class="fw-medium">{{.Target}}</span>
+          </p>
+          <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">{{.Detail}}</p>
+        </div>
+        <span class="flex-shrink-0" style="font-size:10px;color:var(--muted-foreground);">{{.Time}}</span>
+      </div>
+      {{end}}
+    </div>
+  </section>
+
+  <div class="d-flex flex-column gap-3">
+    <section class="v-panel">
+      <div class="v-panel-header">
+        <div>
+          <h2 class="v-panel-title">Projects requiring attention</h2>
+          <p class="v-panel-subtitle">Prioritized by current risk</p>
+        </div>
+        <a href="/projects" class="v-panel-action">All projects</a>
+      </div>
+      <div class="v-divide-y">
+        {{range .Attention}}
+        <a href="{{.Href}}" class="d-block px-3 py-3 v-hover-row">
+          <div class="d-flex align-items-center justify-content-between gap-2">
+            <span class="fw-medium" style="font-size:12px;">{{.Name}}</span>
+            <span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span>
+          </div>
+          <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">{{.Reason}}</p>
+          <div class="v-progress-track mt-2">
+            <div class="v-progress-fill" style="width:{{clampPct .Progress}}%;"></div>
+          </div>
+        </a>
+        {{end}}
+      </div>
+    </section>
+
+    <section class="v-panel">
+      <div class="v-panel-header">
+        <div>
+          <h2 class="v-panel-title">Upcoming release assessments</h2>
+          <p class="v-panel-subtitle">Next 7 days</p>
+        </div>
+      </div>
+      <div class="px-3 py-3">
+        <div class="d-flex align-items-center gap-3">
+          <div class="v-date-chip">
+            <span class="text-uppercase" style="font-size:9px;color:var(--muted-foreground);">{{.Upcoming.Month}}</span>
+            <span class="fw-semibold" style="font-size:14px;line-height:16px;">{{.Upcoming.Day}}</span>
+          </div>
+          <div class="min-w-0 flex-grow-1">
+            <p class="mb-0 text-truncate fw-medium" style="font-size:12px;">{{.Upcoming.Project}} · {{.Upcoming.Version}}</p>
+            <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">{{.Upcoming.Owner}} · {{.Upcoming.Environment}}</p>
+          </div>
+          <span class="v-status-badge {{statusClass .Upcoming.Status}}"><span class="v-status-dot"></span>{{.Upcoming.Status}}</span>
+        </div>
+        <div class="mt-3 d-flex align-items-center justify-content-between border-top pt-3">
+          <span style="font-size:10px;color:var(--muted-foreground);">Readiness assessment</span>
+          <a href="{{.Upcoming.Href}}" class="d-inline-flex align-items-center gap-1 fw-medium" style="font-size:10px;color:var(--primary);">
+            Review {{template "icon" "arrow-right"}}
+          </a>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+{{end}}

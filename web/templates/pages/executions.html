@@ -1,0 +1,202 @@
+{{define "content"}}
+{{template "executions_content" .}}
+{{end}}
+
+{{define "executions_content"}}
+<div id="executions-content">
+  <div class="v-page-header">
+    <div class="min-w-0">
+      <p class="v-eyebrow">Quality execution</p>
+      <h1 class="v-page-title">Test executions</h1>
+      <p class="v-page-desc">Create testing instances, assign reusable test cases, and track cycle completion.</p>
+    </div>
+    {{if .CanCreate}}
+    <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createInstanceModal">
+        {{template "icon" "plus"}} New testing instance
+      </button>
+    </div>
+    {{end}}
+  </div>
+
+  {{if .Notice}}
+  <div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>
+  {{end}}
+  {{if .Error}}
+  <div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+  {{end}}
+
+  <form class="d-flex flex-wrap align-items-center gap-2 mb-3"
+        hx-get="/executions"
+        hx-target="#executions-table"
+        hx-trigger="input changed delay:250ms from:find input, change from:find select">
+    <div class="position-relative flex-grow-1" style="min-width:200px;max-width:280px;">
+      <span class="v-search-icon">{{template "icon" "search"}}</span>
+      <input type="search" name="q" value="{{.Filter.Query}}" placeholder="Search cycle, build, project..." class="v-filter-input w-100" aria-label="Search testing instances" />
+    </div>
+    <select name="project" class="v-filter-select" aria-label="Filter by project">
+      <option value="0">All projects</option>
+      {{range .Projects}}
+      <option value="{{.ID}}" {{if eq $.Filter.ProjectID .ID}}selected{{end}}>{{.Name}}</option>
+      {{end}}
+    </select>
+    <select name="status" class="v-filter-select" aria-label="Filter by status">
+      <option value="">All statuses</option>
+      {{range .Statuses}}
+      <option value="{{.}}" {{if eq $.Filter.Status .}}selected{{end}}>{{.}}</option>
+      {{end}}
+    </select>
+    <select name="environment" class="v-filter-select" aria-label="Filter by environment">
+      <option value="">All environments</option>
+      <option value="Staging" {{if eq .Filter.Environment "Staging"}}selected{{end}}>Staging</option>
+      <option value="Production mirror" {{if eq .Filter.Environment "Production mirror"}}selected{{end}}>Production mirror</option>
+      <option value="QA" {{if eq .Filter.Environment "QA"}}selected{{end}}>QA</option>
+      <option value="Production" {{if eq .Filter.Environment "Production"}}selected{{end}}>Production</option>
+    </select>
+    <select name="owner" class="v-filter-select" aria-label="Filter by owner">
+      <option value="0">All owners</option>
+      {{range .AllUsers}}
+      <option value="{{.ID}}" {{if eq $.Filter.OwnerID .ID}}selected{{end}}>{{.FullName}}</option>
+      {{end}}
+    </select>
+  </form>
+
+  <div id="executions-table">
+    {{template "executions_table" .}}
+  </div>
+</div>
+
+{{if .CanCreate}}
+<div class="modal fade" id="createInstanceModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold">Create testing instance</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Start a new test execution cycle for a project.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/executions" hx-target="#executions-content" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project</label>
+            <select name="project_id" required class="form-select form-select-sm" style="height:36px;">
+              {{range .Projects}}
+              <option value="{{.ID}}">{{.Code}} · {{.Name}}</option>
+              {{end}}
+            </select>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Testing instance name</label>
+            <input name="name" required placeholder="e.g. Sprint 24 · Regression" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Cycle label</label>
+              <input name="cycle_label" placeholder="e.g. Regression · Round 1" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Build version</label>
+              <input name="build_version" placeholder="e.g. 2.18.0-rc.3" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Environment</label>
+              <input name="environment" placeholder="e.g. Staging" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Target date</label>
+              <input name="target_date" type="date" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Owner</label>
+            <select name="owner_id" class="form-select form-select-sm" style="height:36px;">
+              {{range .AllUsers}}
+              <option value="{{.ID}}" {{if eq .ID $.Shell.UserID}}selected{{end}}>{{.FullName}}</option>
+              {{end}}
+            </select>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <textarea name="description" rows="2" placeholder="Scope and goals of this testing cycle" class="form-control form-control-sm"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Create instance</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "executions_table"}}
+<div class="v-table-wrap">
+  <div class="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
+    <span class="fw-semibold" style="font-size:12px;">Testing instances <span class="fw-normal ms-1" style="color:var(--muted-foreground);">{{len .Instances}}</span></span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Testing instance</th>
+          <th>Project</th>
+          <th>Build / Env</th>
+          <th>Status</th>
+          <th>Progress</th>
+          <th>Results</th>
+          <th>Owner</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Instances}}
+        <tr>
+          <td>
+            <a href="/executions/{{.ID}}" class="d-block">
+              <span class="d-block fw-semibold">{{.Name}}</span>
+              <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{if .CycleLabel}}{{.CycleLabel}}{{else}}Cycle{{end}}{{if .TargetDate}} · Due {{.TargetDate.Format "Jan 2, 2006"}}{{end}}</span>
+            </a>
+          </td>
+          <td><span class="fw-medium">{{.ProjectName}}</span> <span style="font-size:10px;color:var(--muted-foreground);">({{.ProjectCode}})</span></td>
+          <td style="color:var(--muted-foreground);">{{if .BuildVersion}}{{.BuildVersion}}{{else}}—{{end}} · {{if .Environment}}{{.Environment}}{{else}}—{{end}}</td>
+          <td><span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span></td>
+          <td style="min-width:120px;">
+            <div class="d-flex align-items-center justify-content-between mb-1" style="font-size:10px;color:var(--muted-foreground);">
+              <span>{{.CompletionPct}}%</span>
+              <span>{{.TotalCases}} cases</span>
+            </div>
+            <div class="v-progress-track"><div class="v-progress-fill" style="width:{{.CompletionPct}}%;"></div></div>
+          </td>
+          <td style="font-size:11px;white-space:nowrap;">
+            <span class="v-tone-pass">{{.PassedCount}}P</span> ·
+            <span class="v-tone-fail">{{.FailedCount}}F</span> ·
+            <span class="v-tone-blocked">{{.BlockedCount}}B</span> ·
+            <span style="color:var(--muted-foreground);">{{.NotRunCount}}N</span>
+          </td>
+          <td>
+            <div class="d-inline-flex align-items-center gap-1">
+              <span class="v-avatar {{avatarClass .OwnerTone}}" style="width:22px;height:22px;font-size:9px;">{{.OwnerInitials}}</span>
+              <span>{{.OwnerName}}</span>
+            </div>
+          </td>
+          <td class="text-end">
+            <a href="/executions/{{.ID}}" aria-label="Open {{.Name}}" class="v-icon-btn">{{template "icon" "arrow-right"}}</a>
+          </td>
+        </tr>
+        {{else}}
+        <tr>
+          <td colspan="8" class="text-center py-5" style="color:var(--muted-foreground);">No testing instances found.</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}

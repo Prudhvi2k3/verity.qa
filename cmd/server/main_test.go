@@ -1,0 +1,1156 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"verity-qa/internal/auth"
+	"verity-qa/internal/defects"
+	"verity-qa/internal/executions"
+	"verity-qa/internal/library"
+	"verity-qa/internal/overview"
+	"verity-qa/internal/projects"
+	"verity-qa/internal/reports"
+	"verity-qa/internal/users"
+	"verity-qa/internal/web"
+)
+
+type stubPinger struct{ err error }
+
+func (s stubPinger) Ping(_ context.Context) error { return s.err }
+
+type memSessionStore struct {
+	users map[string]*auth.SessionUser
+}
+
+func (m *memSessionStore) Authenticate(_ context.Context, _, _ string) (*auth.SessionUser, error) {
+	return nil, auth.ErrInvalidCredentials
+}
+func (m *memSessionStore) CreateSession(_ context.Context, _ int64, _ time.Duration) (string, string, error) {
+	return "tok", "csrf", nil
+}
+func (m *memSessionStore) GetSessionUser(_ context.Context, rawToken string) (*auth.SessionUser, error) {
+	u, ok := m.users[rawToken]
+	if !ok {
+		return nil, auth.ErrSessionNotFound
+	}
+	return u, nil
+}
+func (m *memSessionStore) DeleteSession(_ context.Context, _ string) error { return nil }
+
+type memUserRepo struct {
+	list []users.User
+}
+
+func (m *memUserRepo) List(_ context.Context, _, _, _ string) ([]users.User, error) {
+	return m.list, nil
+}
+func (m *memUserRepo) ListActive(_ context.Context) ([]users.User, error) { return m.list, nil }
+func (m *memUserRepo) GetByID(_ context.Context, id int64) (users.User, error) {
+	for _, u := range m.list {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return users.User{}, users.ErrUserNotFound
+}
+func (m *memUserRepo) Create(_ context.Context, in users.CreateInput, _ int64) (users.User, error) {
+	for _, u := range m.list {
+		if strings.EqualFold(u.Email, in.Email) {
+			return users.User{}, users.ErrDuplicateEmail
+		}
+	}
+	u := users.User{
+		ID:         int64(len(m.list) + 1),
+		Email:      in.Email,
+		FullName:   in.FullName,
+		Initials:   users.ComputeInitials(in.FullName),
+		AvatarTone: "indigo",
+		Role:       in.Role,
+		IsActive:   true,
+	}
+	m.list = append(m.list, u)
+	return u, nil
+}
+func (m *memUserRepo) Update(_ context.Context, id int64, in users.UpdateInput, _ int64) (users.User, error) {
+	for i, u := range m.list {
+		if u.ID == id {
+			u.FullName = in.FullName
+			u.Email = in.Email
+			u.Role = in.Role
+			m.list[i] = u
+			return u, nil
+		}
+	}
+	return users.User{}, users.ErrUserNotFound
+}
+func (m *memUserRepo) SetActive(_ context.Context, id int64, active bool, _ int64) (users.User, error) {
+	for i, u := range m.list {
+		if u.ID == id {
+			u.IsActive = active
+			m.list[i] = u
+			return u, nil
+		}
+	}
+	return users.User{}, users.ErrUserNotFound
+}
+
+type memProjectRepo struct {
+	items   []projects.Project
+	members map[int64][]projects.Member
+}
+
+func (m *memProjectRepo) List(_ context.Context, actor *auth.SessionUser, _, _, _ string) ([]projects.Project, error) {
+	if actor != nil && actor.Role == "admin" {
+		return m.items, nil
+	}
+	var out []projects.Project
+	for _, p := range m.items {
+		for _, mem := range m.members[p.ID] {
+			if mem.UserID == actor.ID {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *memProjectRepo) GetDetail(_ context.Context, projectID int64, actor *auth.SessionUser) (projects.Project, []projects.Member, []projects.AuditEntry, string, error) {
+	for _, p := range m.items {
+		if p.ID == projectID {
+			if actor.Role == "admin" {
+				return p, m.members[p.ID], nil, "admin", nil
+			}
+			for _, mem := range m.members[p.ID] {
+				if mem.UserID == actor.ID {
+					return p, m.members[p.ID], nil, mem.ProjectRole, nil
+				}
+			}
+			return projects.Project{}, nil, nil, "", projects.ErrForbidden
+		}
+	}
+	return projects.Project{}, nil, nil, "", projects.ErrProjectNotFound
+}
+
+func (m *memProjectRepo) Create(_ context.Context, in projects.CreateInput, actor *auth.SessionUser) (projects.Project, error) {
+	if !projects.CanCreateProject(actor) {
+		return projects.Project{}, projects.ErrForbidden
+	}
+	id := int64(len(m.items) + 1)
+	p := projects.Project{
+		ID:          id,
+		Code:        "PRJ-001",
+		Name:        in.Name,
+		Description: in.Description,
+		OwnerID:     actor.ID,
+		OwnerName:   actor.FullName,
+		Status:      "Active",
+		Initials:    users.ComputeInitials(in.Name),
+		AvatarTone:  "indigo",
+		UpdatedAt:   time.Now(),
+	}
+	m.items = append(m.items, p)
+	m.members[id] = []projects.Member{{ProjectID: id, UserID: actor.ID, FullName: actor.FullName, ProjectRole: "project_owner"}}
+	return p, nil
+}
+
+func (m *memProjectRepo) Update(_ context.Context, projectID int64, in projects.UpdateInput, actor *auth.SessionUser) (projects.Project, error) {
+	p, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return projects.Project{}, err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return projects.Project{}, projects.ErrForbidden
+	}
+	p.Name = in.Name
+	p.Status = in.Status
+	m.items[0] = p
+	return p, nil
+}
+
+func (m *memProjectRepo) Archive(_ context.Context, projectID int64, actor *auth.SessionUser) (projects.Project, error) {
+	p, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return projects.Project{}, err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return projects.Project{}, projects.ErrForbidden
+	}
+	p.Status = "Archived"
+	m.items[0] = p
+	return p, nil
+}
+
+func (m *memProjectRepo) UpsertMember(_ context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error {
+	_, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return projects.ErrForbidden
+	}
+	m.members[projectID] = append(m.members[projectID], projects.Member{ProjectID: projectID, UserID: userID, ProjectRole: projectRole})
+	return nil
+}
+
+func (m *memProjectRepo) RemoveMember(_ context.Context, projectID, userID int64, actor *auth.SessionUser) error {
+	p, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return projects.ErrForbidden
+	}
+	if p.OwnerID == userID {
+		return projects.ErrOwnerRemoval
+	}
+	return nil
+}
+
+type memExecutionRepo struct {
+	instances []executions.Instance
+	cases     map[int64][]executions.InstanceCase
+	history   map[int64][]executions.ExecutionRecord
+	evidence  map[int64]executions.EvidenceItem
+	projRepo  *memProjectRepo
+}
+
+func (m *memExecutionRepo) List(_ context.Context, _ *auth.SessionUser, _ executions.ListFilter) ([]executions.Instance, error) {
+	return m.instances, nil
+}
+func (m *memExecutionRepo) GetDetail(_ context.Context, instanceID int64, actor *auth.SessionUser) (executions.Instance, []executions.InstanceCase, executions.InstanceDashboard, string, error) {
+	for _, inst := range m.instances {
+		if inst.ID == instanceID {
+			role := "admin"
+			if actor.Role != "admin" {
+				_, _, _, r, err := m.projRepo.GetDetail(context.Background(), inst.ProjectID, actor)
+				if err != nil {
+					return executions.Instance{}, nil, executions.InstanceDashboard{}, "", executions.ErrForbidden
+				}
+				role = r
+			}
+			items := m.cases[instanceID]
+			dash := executions.InstanceDashboard{TotalCases: len(items)}
+			for _, c := range items {
+				switch c.LatestStatus {
+				case "Passed":
+					dash.Passed++
+				case "Failed":
+					dash.Failed++
+				case "Blocked":
+					dash.Blocked++
+				case "In progress":
+					dash.InProgress++
+				default:
+					dash.NotRun++
+				}
+			}
+			return inst, items, dash, role, nil
+		}
+	}
+	return executions.Instance{}, nil, executions.InstanceDashboard{}, "", executions.ErrInstanceNotFound
+}
+func (m *memExecutionRepo) SearchLibraryCases(_ context.Context, _ int64, _ string) ([]executions.LibraryCaseOption, error) {
+	return []executions.LibraryCaseOption{{ID: 1, Code: "TC-2048", Title: "Create workspace", Priority: "High", VersionNumber: 1}}, nil
+}
+func (m *memExecutionRepo) CreateInstance(_ context.Context, in executions.CreateInstanceInput, actor *auth.SessionUser) (executions.Instance, error) {
+	if actor.Role != "admin" && actor.Role != "qa_lead" {
+		return executions.Instance{}, executions.ErrForbidden
+	}
+	id := int64(len(m.instances) + 1)
+	inst := executions.Instance{
+		ID: id, ProjectID: in.ProjectID, ProjectCode: "PRJ-001", ProjectName: "TaskHub",
+		Name: in.Name, BuildVersion: in.BuildVersion, Environment: in.Environment,
+		OwnerID: actor.ID, OwnerName: actor.FullName, OwnerInitials: actor.Initials,
+		Status: "Not started",
+	}
+	m.instances = append(m.instances, inst)
+	return inst, nil
+}
+func (m *memExecutionRepo) UpdateInstance(_ context.Context, instanceID int64, in executions.UpdateInstanceInput, actor *auth.SessionUser) (executions.Instance, error) {
+	inst, _, _, role, err := m.GetDetail(context.Background(), instanceID, actor)
+	if err != nil {
+		return executions.Instance{}, err
+	}
+	if !executions.CanManageInstance(actor, role) {
+		return executions.Instance{}, executions.ErrForbidden
+	}
+	inst.Name = in.Name
+	return inst, nil
+}
+func (m *memExecutionRepo) TransitionStatus(_ context.Context, instanceID int64, action string, actor *auth.SessionUser) (executions.Instance, error) {
+	inst, _, _, role, err := m.GetDetail(context.Background(), instanceID, actor)
+	if err != nil {
+		return executions.Instance{}, err
+	}
+	if !executions.CanManageInstance(actor, role) {
+		return executions.Instance{}, executions.ErrForbidden
+	}
+	if action == "start" {
+		inst.Status = "In progress"
+	}
+	m.instances[0] = inst
+	return inst, nil
+}
+func (m *memExecutionRepo) AddCases(_ context.Context, instanceID int64, testCaseIDs []int64, assigneeID *int64, actor *auth.SessionUser) (int, error) {
+	_, _, _, role, err := m.GetDetail(context.Background(), instanceID, actor)
+	if err != nil {
+		return 0, err
+	}
+	if !executions.CanManageInstance(actor, role) {
+		return 0, executions.ErrForbidden
+	}
+	added := 0
+	for _, tcID := range testCaseIDs {
+		cid := int64(len(m.cases[instanceID]) + 1)
+		m.cases[instanceID] = append(m.cases[instanceID], executions.InstanceCase{
+			ID: cid, InstanceID: instanceID, TestCaseID: tcID, TestCaseCode: "TC-2048",
+			VersionID: 1, VersionNumber: 1, Title: "Create workspace", Priority: "High",
+			AssigneeID: assigneeID, LatestStatus: "Not run",
+		})
+		added++
+	}
+	return added, nil
+}
+func (m *memExecutionRepo) AssignCase(_ context.Context, instanceID, caseItemID int64, assigneeID *int64, actor *auth.SessionUser) error {
+	_, _, _, role, err := m.GetDetail(context.Background(), instanceID, actor)
+	if err != nil {
+		return err
+	}
+	if !executions.CanManageInstance(actor, role) {
+		return executions.ErrForbidden
+	}
+	for i, c := range m.cases[instanceID] {
+		if c.ID == caseItemID {
+			m.cases[instanceID][i].AssigneeID = assigneeID
+			return nil
+		}
+	}
+	return executions.ErrCaseItemNotFound
+}
+func (m *memExecutionRepo) RemoveCase(_ context.Context, instanceID, caseItemID int64, actor *auth.SessionUser) error {
+	_, _, _, role, err := m.GetDetail(context.Background(), instanceID, actor)
+	if err != nil {
+		return err
+	}
+	if !executions.CanManageInstance(actor, role) {
+		return executions.ErrForbidden
+	}
+	if len(m.history[caseItemID]) > 0 {
+		return executions.ErrAlreadyExecuted
+	}
+	return nil
+}
+func (m *memExecutionRepo) GetCaseDetail(_ context.Context, instanceID, caseItemID int64, actor *auth.SessionUser) (executions.Instance, executions.InstanceCase, []executions.ExecutionRecord, string, error) {
+	inst, items, _, role, err := m.GetDetail(context.Background(), instanceID, actor)
+	if err != nil {
+		return executions.Instance{}, executions.InstanceCase{}, nil, "", err
+	}
+	for _, c := range items {
+		if c.ID == caseItemID {
+			return inst, c, m.history[caseItemID], role, nil
+		}
+	}
+	return executions.Instance{}, executions.InstanceCase{}, nil, "", executions.ErrCaseItemNotFound
+}
+func (m *memExecutionRepo) RecordExecution(_ context.Context, instanceID, caseItemID int64, in executions.RecordExecutionInput, ev *executions.NewEvidenceInput, actor *auth.SessionUser) (executions.ExecutionRecord, error) {
+	_, item, _, role, err := m.GetCaseDetail(context.Background(), instanceID, caseItemID, actor)
+	if err != nil {
+		return executions.ExecutionRecord{}, err
+	}
+	if !executions.CanExecuteCase(actor, role, item.AssigneeID) {
+		return executions.ExecutionRecord{}, executions.ErrForbidden
+	}
+	eid := int64(len(m.history[caseItemID]) + 1)
+	rec := executions.ExecutionRecord{
+		ID: eid, InstanceCaseID: caseItemID, VersionID: item.VersionID, VersionNumber: item.VersionNumber,
+		ExecutedBy: actor.ID, ExecutorName: actor.FullName, Status: in.Status,
+		ActualResult: in.ActualResult, Notes: in.Notes, ExecutedAt: time.Now(),
+	}
+	if ev != nil {
+		evID := int64(len(m.evidence) + 1)
+		evItem := executions.EvidenceItem{
+			ID: evID, Code: "EV-2001", ExecutionID: eid, FileName: ev.FileName,
+			ContentType: ev.ContentType, FileSizeBytes: ev.FileSizeBytes, StorageKey: ev.StorageKey,
+		}
+		m.evidence[evID] = evItem
+		rec.Evidence = []executions.EvidenceItem{evItem}
+	}
+	m.history[caseItemID] = append([]executions.ExecutionRecord{rec}, m.history[caseItemID]...)
+	for i, c := range m.cases[instanceID] {
+		if c.ID == caseItemID {
+			m.cases[instanceID][i].LatestStatus = in.Status
+			m.cases[instanceID][i].ExecutionCount = len(m.history[caseItemID])
+		}
+	}
+	return rec, nil
+}
+func (m *memExecutionRepo) GetEvidenceForDownload(_ context.Context, evidenceID int64, actor *auth.SessionUser) (executions.EvidenceItem, error) {
+	ev, ok := m.evidence[evidenceID]
+	if !ok {
+		return executions.EvidenceItem{}, executions.ErrEvidenceNotFound
+	}
+	if actor.Role != "admin" {
+		// Check project 1 membership for test.
+		if _, _, _, _, err := m.projRepo.GetDetail(context.Background(), 1, actor); err != nil {
+			return executions.EvidenceItem{}, executions.ErrForbidden
+		}
+	}
+	return ev, nil
+}
+
+type memDefectRepo struct {
+	items    []defects.Defect
+	evidence map[int64][]executions.EvidenceItem
+	byEvID   map[int64]executions.EvidenceItem
+	projRepo *memProjectRepo
+}
+
+func (m *memDefectRepo) List(_ context.Context, _ *auth.SessionUser, _ defects.ListFilter) ([]defects.Defect, error) {
+	return m.items, nil
+}
+func (m *memDefectRepo) ListFailedExecutions(_ context.Context, _ *auth.SessionUser) ([]defects.FailedExecutionOption, error) {
+	return []defects.FailedExecutionOption{{ExecutionID: 1, InstanceName: "Sprint 24", TestCaseID: 1, TestCaseCode: "TC-2048"}}, nil
+}
+func (m *memDefectRepo) GetDetail(_ context.Context, id int64, actor *auth.SessionUser) (defects.Defect, []executions.EvidenceItem, []defects.AuditEntry, string, error) {
+	for _, d := range m.items {
+		if d.ID == id {
+			role := "admin"
+			if actor.Role != "admin" {
+				_, _, _, r, err := m.projRepo.GetDetail(context.Background(), d.ProjectID, actor)
+				if err != nil {
+					return defects.Defect{}, nil, nil, "", defects.ErrForbidden
+				}
+				role = r
+			}
+			return d, m.evidence[id], nil, role, nil
+		}
+	}
+	return defects.Defect{}, nil, nil, "", defects.ErrDefectNotFound
+}
+func (m *memDefectRepo) Create(_ context.Context, in defects.CreateInput, ev *executions.NewEvidenceInput, actor *auth.SessionUser) (defects.Defect, error) {
+	if actor.Role != "admin" {
+		_, _, _, role, err := m.projRepo.GetDetail(context.Background(), in.ProjectID, actor)
+		if err != nil || !defects.CanEditDefect(actor, role) {
+			return defects.Defect{}, defects.ErrForbidden
+		}
+	}
+	id := int64(len(m.items) + 1)
+	d := defects.Defect{
+		ID: id, Code: "BUG-462", ProjectID: in.ProjectID, ProjectCode: "PRJ-001", ProjectName: "TaskHub",
+		TestExecutionID: in.TestExecutionID, TestCaseID: in.TestCaseID, Title: in.Title,
+		Description: in.Description, Severity: in.Severity, Priority: in.Priority,
+		Status: "Open", ReportedBy: actor.ID, ReporterName: actor.FullName,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	m.items = append(m.items, d)
+	if ev != nil {
+		evID := int64(len(m.byEvID) + 1)
+		evItem := executions.EvidenceItem{
+			ID: evID, Code: "EV-2002", FileName: ev.FileName, ContentType: ev.ContentType,
+			FileSizeBytes: ev.FileSizeBytes, StorageKey: ev.StorageKey,
+		}
+		m.evidence[id] = append(m.evidence[id], evItem)
+		m.byEvID[evID] = evItem
+	}
+	return d, nil
+}
+func (m *memDefectRepo) Update(_ context.Context, id int64, in defects.UpdateInput, actor *auth.SessionUser) (defects.Defect, error) {
+	d, _, _, role, err := m.GetDetail(context.Background(), id, actor)
+	if err != nil {
+		return defects.Defect{}, err
+	}
+	if !defects.CanEditDefect(actor, role) {
+		return defects.Defect{}, defects.ErrForbidden
+	}
+	d.Title = in.Title
+	d.Status = in.Status
+	d.Severity = in.Severity
+	m.items[0] = d
+	return d, nil
+}
+func (m *memDefectRepo) AddEvidence(_ context.Context, defectID int64, ev executions.NewEvidenceInput, actor *auth.SessionUser) error {
+	_, _, _, role, err := m.GetDetail(context.Background(), defectID, actor)
+	if err != nil {
+		return err
+	}
+	if !defects.CanEditDefect(actor, role) {
+		return defects.ErrForbidden
+	}
+	evID := int64(len(m.byEvID) + 1)
+	evItem := executions.EvidenceItem{
+		ID: evID, Code: "EV-2003", FileName: ev.FileName, ContentType: ev.ContentType,
+		FileSizeBytes: ev.FileSizeBytes, StorageKey: ev.StorageKey,
+	}
+	m.evidence[defectID] = append(m.evidence[defectID], evItem)
+	m.byEvID[evID] = evItem
+	return nil
+}
+func (m *memDefectRepo) GetEvidenceForDownload(_ context.Context, evidenceID int64, actor *auth.SessionUser) (executions.EvidenceItem, error) {
+	ev, ok := m.byEvID[evidenceID]
+	if !ok {
+		return executions.EvidenceItem{}, defects.ErrEvidenceNotFound
+	}
+	if actor.Role != "admin" {
+		if _, _, _, _, err := m.projRepo.GetDetail(context.Background(), 1, actor); err != nil {
+			return executions.EvidenceItem{}, defects.ErrForbidden
+		}
+	}
+	return ev, nil
+}
+
+type stubReportRepo struct{}
+
+func (stubReportRepo) Generate(_ context.Context, _ *auth.SessionUser, _ reports.Filter) (reports.ReportData, error) {
+	return reports.ReportData{
+		TotalExecuted: 12,
+		TotalPassed:   10,
+		TotalFailed:   2,
+		ProjectSummaries: []reports.ProjectSummary{
+			{ProjectID: 1, ProjectCode: "PRJ-001", ProjectName: "TaskHub", Instances: 1, TotalCases: 12, Passed: 10, Failed: 2, CompletionPct: 100},
+		},
+	}, nil
+}
+
+type stubOverviewRepo struct{}
+
+func (stubOverviewRepo) LoadDashboard(_ context.Context, _ *auth.SessionUser) (overview.DashboardStats, error) {
+	return overview.DashboardStats{ActiveProjects: 1, ActiveUsers: 2}, nil
+}
+
+type memLibraryRepo struct {
+	cats     []library.Category
+	cases    []library.TestCase
+	versions map[int64][]library.Version
+}
+
+func (m *memLibraryRepo) ListCategories(_ context.Context) ([]library.Category, error) {
+	return m.cats, nil
+}
+func (m *memLibraryRepo) CreateCategory(_ context.Context, name, desc string, actor *auth.SessionUser) (library.Category, error) {
+	if !library.CanManageLibrary(actor) {
+		return library.Category{}, library.ErrForbidden
+	}
+	c := library.Category{ID: int64(len(m.cats) + 1), Name: name, Description: desc}
+	m.cats = append(m.cats, c)
+	return c, nil
+}
+func (m *memLibraryRepo) Summary(_ context.Context) (library.SummaryStats, error) {
+	var s library.SummaryStats
+	for _, tc := range m.cases {
+		if tc.Status != "Archived" {
+			s.Total++
+		}
+		switch tc.Status {
+		case "Approved":
+			s.Approved++
+		case "In review":
+			s.InReview++
+		case "Draft":
+			s.Draft++
+		}
+	}
+	return s, nil
+}
+func (m *memLibraryRepo) List(_ context.Context, f library.ListFilter) (library.ListResult, error) {
+	return library.ListResult{Items: m.cases, TotalCount: len(m.cases), Page: 1, PageSize: 10, TotalPages: 1}, nil
+}
+func (m *memLibraryRepo) GetByID(_ context.Context, id int64, verNum int) (library.TestCase, []library.Version, library.Version, error) {
+	for _, tc := range m.cases {
+		if tc.ID == id {
+			vers := m.versions[id]
+			target := verNum
+			if target <= 0 {
+				target = tc.CurrentVersionNumber
+			}
+			for _, v := range vers {
+				if v.VersionNumber == target {
+					return tc, vers, v, nil
+				}
+			}
+			return library.TestCase{}, nil, library.Version{}, library.ErrVersionNotFound
+		}
+	}
+	return library.TestCase{}, nil, library.Version{}, library.ErrTestCaseNotFound
+}
+func (m *memLibraryRepo) Create(_ context.Context, in library.CreateInput, actor *auth.SessionUser) (library.TestCase, error) {
+	if !library.CanManageLibrary(actor) {
+		return library.TestCase{}, library.ErrForbidden
+	}
+	id := int64(len(m.cases) + 1)
+	tc := library.TestCase{
+		ID: id, Code: "TC-2048", CategoryID: in.CategoryID, CategoryName: "Core workflows",
+		Module: in.Module, Priority: in.Priority, Status: in.Status, CurrentVersionNumber: 1,
+		Title: in.Title, Description: in.Description, Preconditions: in.Preconditions,
+		TestInputs: in.TestInputs, Steps: in.Steps, ExpectedResult: in.ExpectedResult,
+		CreatedBy: actor.ID, CreatedByName: actor.FullName, UpdatedBy: actor.ID, UpdatedByName: actor.FullName,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	m.cases = append(m.cases, tc)
+	m.versions[id] = []library.Version{{
+		ID: 1, TestCaseID: id, VersionNumber: 1, Title: in.Title, Description: in.Description,
+		Preconditions: in.Preconditions, TestInputs: in.TestInputs, Steps: in.Steps,
+		ExpectedResult: in.ExpectedResult, CreatedBy: actor.ID, CreatedByName: actor.FullName, CreatedAt: time.Now(),
+	}}
+	return tc, nil
+}
+func (m *memLibraryRepo) Update(_ context.Context, id int64, in library.UpdateInput, actor *auth.SessionUser) (library.TestCase, error) {
+	if !library.CanManageLibrary(actor) {
+		return library.TestCase{}, library.ErrForbidden
+	}
+	for i, tc := range m.cases {
+		if tc.ID == id {
+			nextVer := tc.CurrentVersionNumber + 1
+			tc.CurrentVersionNumber = nextVer
+			tc.Title = in.Title
+			tc.Priority = in.Priority
+			tc.Status = in.Status
+			tc.Steps = in.Steps
+			tc.ExpectedResult = in.ExpectedResult
+			tc.UpdatedBy = actor.ID
+			tc.UpdatedByName = actor.FullName
+			m.cases[i] = tc
+			newV := library.Version{
+				ID: int64(nextVer), TestCaseID: id, VersionNumber: nextVer, Title: in.Title,
+				Description: in.Description, Preconditions: in.Preconditions, TestInputs: in.TestInputs,
+				Steps: in.Steps, ExpectedResult: in.ExpectedResult, CreatedBy: actor.ID, CreatedByName: actor.FullName, CreatedAt: time.Now(),
+			}
+			m.versions[id] = append([]library.Version{newV}, m.versions[id]...)
+			return tc, nil
+		}
+	}
+	return library.TestCase{}, library.ErrTestCaseNotFound
+}
+func (m *memLibraryRepo) Archive(_ context.Context, id int64, actor *auth.SessionUser) (library.TestCase, error) {
+	if !library.CanManageLibrary(actor) {
+		return library.TestCase{}, library.ErrForbidden
+	}
+	for i, tc := range m.cases {
+		if tc.ID == id {
+			tc.Status = "Archived"
+			m.cases[i] = tc
+			return tc, nil
+		}
+	}
+	return library.TestCase{}, library.ErrTestCaseNotFound
+}
+
+func setupTestRouter(t *testing.T, pinger stubPinger) (http.Handler, *memUserRepo, *memProjectRepo) {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Clean(filepath.Join(wd, "..", "..")))
+
+	renderer, err := web.NewRenderer("web/templates")
+	if err != nil {
+		t.Fatalf("NewRenderer failed: %v", err)
+	}
+
+	sessions := &memSessionStore{
+		users: map[string]*auth.SessionUser{
+			"admin-tok": {ID: 1, Email: "admin@verity.qa", FullName: "Admin User", Initials: "AU", Role: "admin", IsActive: true, CSRFToken: "admin-csrf"},
+			"eng-tok":   {ID: 2, Email: "eng@verity.qa", FullName: "QA Engineer", Initials: "QE", Role: "qa_engineer", IsActive: true, CSRFToken: "eng-csrf"},
+		},
+	}
+	uRepo := &memUserRepo{list: []users.User{
+		{ID: 1, Email: "admin@verity.qa", FullName: "Admin User", Initials: "AU", Role: "admin", IsActive: true},
+		{ID: 2, Email: "eng@verity.qa", FullName: "QA Engineer", Initials: "QE", Role: "qa_engineer", IsActive: true},
+	}}
+	pRepo := &memProjectRepo{
+		items: []projects.Project{
+			{ID: 1, Code: "PRJ-001", Name: "TaskHub", OwnerID: 1, OwnerName: "Admin User", Status: "Active", Initials: "TH", UpdatedAt: time.Now()},
+		},
+		members: map[int64][]projects.Member{
+			1: {{ProjectID: 1, UserID: 1, FullName: "Admin User", ProjectRole: "project_owner"}},
+		},
+	}
+
+	lRepo := &memLibraryRepo{
+		cats:     []library.Category{{ID: 1, Name: "Core workflows"}},
+		versions: make(map[int64][]library.Version),
+	}
+
+	eRepo := &memExecutionRepo{
+		cases:    make(map[int64][]executions.InstanceCase),
+		history:  make(map[int64][]executions.ExecutionRecord),
+		evidence: make(map[int64]executions.EvidenceItem),
+		projRepo: pRepo,
+	}
+	evStorage, err := executions.NewLocalEvidenceStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalEvidenceStorage failed: %v", err)
+	}
+
+	dRepo := &memDefectRepo{
+		evidence: make(map[int64][]executions.EvidenceItem),
+		byEvID:   make(map[int64]executions.EvidenceItem),
+		projRepo: pRepo,
+	}
+
+	router := newRouter(AppDeps{
+		Renderer:        renderer,
+		Pinger:          pinger,
+		AuthStore:       sessions,
+		UserRepo:        uRepo,
+		ProjectRepo:     pRepo,
+		LibraryRepo:     lRepo,
+		ExecutionRepo:   eRepo,
+		DefectRepo:      dRepo,
+		ReportRepo:      stubReportRepo{},
+		EvidenceStorage: evStorage,
+		OverviewRepo:    stubOverviewRepo{},
+	})
+	return router, uRepo, pRepo
+}
+
+func TestHealthAndReadyEndpoints(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /health, got %d", rec.Code)
+	}
+
+	recReady := httptest.NewRecorder()
+	router.ServeHTTP(recReady, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if recReady.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /ready, got %d", recReady.Code)
+	}
+
+	routerDown, _, _ := setupTestRouter(t, stubPinger{err: errors.New("down")})
+	recDown := httptest.NewRecorder()
+	routerDown.ServeHTTP(recDown, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if recDown.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 on /ready when DB down, got %d", recDown.Code)
+	}
+}
+
+func TestAuthProtectionAndOverview(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// Unauthenticated GET / redirects to /login.
+	recUnauth := httptest.NewRecorder()
+	router.ServeHTTP(recUnauth, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recUnauth.Code != http.StatusSeeOther || recUnauth.Header().Get("Location") != "/login" {
+		t.Fatalf("expected redirect to /login, got %d", recUnauth.Code)
+	}
+
+	// Authenticated GET / renders dashboard with logged-in user.
+	reqAuth := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqAuth.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recAuth := httptest.NewRecorder()
+	router.ServeHTTP(recAuth, reqAuth)
+	if recAuth.Code != http.StatusOK || !strings.Contains(recAuth.Body.String(), "Admin User") {
+		t.Fatalf("expected 200 dashboard with Admin User, got %d", recAuth.Code)
+	}
+}
+
+func TestUserManagementAccessAndCRUD(t *testing.T) {
+	router, uRepo, _ := setupTestRouter(t, stubPinger{})
+
+	// Non-admin receives 403 on /users.
+	reqEng := httptest.NewRequest(http.MethodGet, "/users", nil)
+	reqEng.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recEng := httptest.NewRecorder()
+	router.ServeHTTP(recEng, reqEng)
+	if recEng.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin on /users, got %d", recEng.Code)
+	}
+
+	// Admin can create a user.
+	form := url.Values{
+		"full_name":  {"Maya Chen"},
+		"email":      {"maya@verity.qa"},
+		"role":       {"qa_lead"},
+		"password":   {"StrongPass123!"},
+		"csrf_token": {"admin-csrf"},
+	}
+	reqCreate := httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(form.Encode()))
+	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recCreate := httptest.NewRecorder()
+	router.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusSeeOther && recCreate.Code != http.StatusOK {
+		t.Fatalf("expected redirect or 200 after user creation, got %d", recCreate.Code)
+	}
+	if len(uRepo.list) != 3 {
+		t.Fatalf("expected 3 users after creation, got %d", len(uRepo.list))
+	}
+}
+
+func TestProjectPermissionsAndCRUD(t *testing.T) {
+	router, _, pRepo := setupTestRouter(t, stubPinger{})
+
+	// Non-member QA engineer cannot view PRJ-001 -> 403.
+	reqDenied := httptest.NewRequest(http.MethodGet, "/projects/1", nil)
+	reqDenied.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recDenied := httptest.NewRecorder()
+	router.ServeHTTP(recDenied, reqDenied)
+	if recDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-member project access, got %d", recDenied.Code)
+	}
+
+	// Admin adds QA engineer to PRJ-001.
+	addForm := url.Values{"user_id": {"2"}, "project_role": {"qa_engineer"}, "csrf_token": {"admin-csrf"}}
+	reqAdd := httptest.NewRequest(http.MethodPost, "/projects/1/members", strings.NewReader(addForm.Encode()))
+	reqAdd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqAdd.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recAdd := httptest.NewRecorder()
+	router.ServeHTTP(recAdd, reqAdd)
+	if recAdd.Code != http.StatusSeeOther && recAdd.Code != http.StatusOK {
+		t.Fatalf("expected member add to succeed, got %d", recAdd.Code)
+	}
+
+	// Now QA engineer can view PRJ-001 -> 200.
+	reqAllowed := httptest.NewRequest(http.MethodGet, "/projects/1", nil)
+	reqAllowed.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recAllowed := httptest.NewRecorder()
+	router.ServeHTTP(recAllowed, reqAllowed)
+	if recAllowed.Code != http.StatusOK {
+		t.Fatalf("expected 200 for project member, got %d", recAllowed.Code)
+	}
+
+	// QA engineer cannot archive PRJ-001 -> 403.
+	archForm := url.Values{"csrf_token": {"eng-csrf"}}
+	reqArchDenied := httptest.NewRequest(http.MethodPost, "/projects/1/archive", strings.NewReader(archForm.Encode()))
+	reqArchDenied.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqArchDenied.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recArchDenied := httptest.NewRecorder()
+	router.ServeHTTP(recArchDenied, reqArchDenied)
+	if recArchDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-manager archive, got %d", recArchDenied.Code)
+	}
+
+	// Admin can archive PRJ-001.
+	archAdminForm := url.Values{"csrf_token": {"admin-csrf"}}
+	reqArchOK := httptest.NewRequest(http.MethodPost, "/projects/1/archive", strings.NewReader(archAdminForm.Encode()))
+	reqArchOK.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqArchOK.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recArchOK := httptest.NewRecorder()
+	router.ServeHTTP(recArchOK, reqArchOK)
+	if pRepo.items[0].Status != "Archived" {
+		t.Fatalf("expected project status 'Archived', got %q", pRepo.items[0].Status)
+	}
+}
+
+func TestLibraryCRUDVersioningAndPermissions(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// QA engineer cannot create a test case -> 403.
+	engForm := url.Values{
+		"title":           {"Create workspace"},
+		"category_id":     {"1"},
+		"priority":        {"High"},
+		"status":          {"Draft"},
+		"steps":           {"Open menu\nClick create"},
+		"expected_result": {"Workspace opens"},
+		"csrf_token":      {"eng-csrf"},
+	}
+	reqEngCreate := httptest.NewRequest(http.MethodPost, "/library", strings.NewReader(engForm.Encode()))
+	reqEngCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqEngCreate.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recEngCreate := httptest.NewRecorder()
+	router.ServeHTTP(recEngCreate, reqEngCreate)
+	if recEngCreate.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for qa_engineer creating test case, got %d", recEngCreate.Code)
+	}
+
+	// Admin creates a test case -> v1.
+	adminForm := url.Values{
+		"title":           {"Create workspace"},
+		"description":     {"Verify workspace creation"},
+		"category_id":     {"1"},
+		"module":          {"Workspaces"},
+		"priority":        {"High"},
+		"status":          {"Approved"},
+		"steps":           {"Open menu\nClick create"},
+		"expected_result": {"Workspace opens"},
+		"csrf_token":      {"admin-csrf"},
+	}
+	reqCreate := httptest.NewRequest(http.MethodPost, "/library", strings.NewReader(adminForm.Encode()))
+	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recCreate := httptest.NewRecorder()
+	router.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusSeeOther && recCreate.Code != http.StatusOK {
+		t.Fatalf("expected redirect or 200 after test case creation, got %d", recCreate.Code)
+	}
+
+	// QA engineer can view the library and detail page -> 200.
+	reqList := httptest.NewRequest(http.MethodGet, "/library", nil)
+	reqList.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recList := httptest.NewRecorder()
+	router.ServeHTTP(recList, reqList)
+	if recList.Code != http.StatusOK || !strings.Contains(recList.Body.String(), "Create workspace") {
+		t.Fatalf("expected 200 with test case in library, got %d", recList.Code)
+	}
+
+	// Admin revises test case -> creates v2 while preserving v1.
+	updateForm := url.Values{
+		"title":           {"Create workspace (revised)"},
+		"description":     {"Updated description"},
+		"category_id":     {"1"},
+		"module":          {"Workspaces"},
+		"priority":        {"Critical"},
+		"status":          {"Approved"},
+		"steps":           {"Open menu\nClick create\nVerify redirect"},
+		"expected_result": {"Workspace opens and persists"},
+		"csrf_token":      {"admin-csrf"},
+	}
+	reqUpdate := httptest.NewRequest(http.MethodPost, "/library/1/update", strings.NewReader(updateForm.Encode()))
+	reqUpdate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUpdate.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recUpdate := httptest.NewRecorder()
+	router.ServeHTTP(recUpdate, reqUpdate)
+	if recUpdate.Code != http.StatusSeeOther && recUpdate.Code != http.StatusOK {
+		t.Fatalf("expected redirect or 200 after revision, got %d", recUpdate.Code)
+	}
+
+	// Viewing ?version=1 still shows the original v1 title.
+	reqV1 := httptest.NewRequest(http.MethodGet, "/library/1?version=1", nil)
+	reqV1.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recV1 := httptest.NewRecorder()
+	router.ServeHTTP(recV1, reqV1)
+	if recV1.Code != http.StatusOK || !strings.Contains(recV1.Body.String(), "Viewing historical") || !strings.Contains(recV1.Body.String(), "Specification · v1") {
+		t.Fatalf("expected historical v1 view, got %d", recV1.Code)
+	}
+
+	// Admin archives the test case.
+	archForm := url.Values{"csrf_token": {"admin-csrf"}}
+	reqArch := httptest.NewRequest(http.MethodPost, "/library/1/archive", strings.NewReader(archForm.Encode()))
+	reqArch.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqArch.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recArch := httptest.NewRecorder()
+	router.ServeHTTP(recArch, reqArch)
+	if recArch.Code != http.StatusSeeOther && recArch.Code != http.StatusOK {
+		t.Fatalf("expected redirect or 200 after archive, got %d", recArch.Code)
+	}
+
+	// Archived test case still preserves its versions.
+	reqDetail := httptest.NewRequest(http.MethodGet, "/library/1", nil)
+	reqDetail.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recDetail := httptest.NewRecorder()
+	router.ServeHTTP(recDetail, reqDetail)
+	if recDetail.Code != http.StatusOK || !strings.Contains(recDetail.Body.String(), "Archived") || !strings.Contains(recDetail.Body.String(), "v2") || !strings.Contains(recDetail.Body.String(), "v1") {
+		t.Fatalf("expected archived test case with v1 and v2 preserved, got %d", recDetail.Code)
+	}
+}
+
+func TestExecutionsWorkflowAndPermissions(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// Admin creates a testing instance.
+	instForm := url.Values{
+		"project_id":    {"1"},
+		"name":          {"Sprint 24 · Regression"},
+		"build_version": {"2.18.0-rc.3"},
+		"environment":   {"Staging"},
+		"csrf_token":    {"admin-csrf"},
+	}
+	reqInst := httptest.NewRequest(http.MethodPost, "/executions", strings.NewReader(instForm.Encode()))
+	reqInst.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqInst.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recInst := httptest.NewRecorder()
+	router.ServeHTTP(recInst, reqInst)
+	if recInst.Code != http.StatusSeeOther && recInst.Code != http.StatusOK {
+		t.Fatalf("expected instance creation to succeed, got %d", recInst.Code)
+	}
+
+	// Non-member QA engineer gets 403 on /executions/1.
+	reqEngDenied := httptest.NewRequest(http.MethodGet, "/executions/1", nil)
+	reqEngDenied.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recEngDenied := httptest.NewRecorder()
+	router.ServeHTTP(recEngDenied, reqEngDenied)
+	if recEngDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-member on /executions/1, got %d", recEngDenied.Code)
+	}
+
+	// Admin adds QA engineer (user 2) to project 1 and assigns TC-2048 to them in instance 1.
+	memForm := url.Values{"user_id": {"2"}, "project_role": {"qa_engineer"}, "csrf_token": {"admin-csrf"}}
+	reqMem := httptest.NewRequest(http.MethodPost, "/projects/1/members", strings.NewReader(memForm.Encode()))
+	reqMem.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqMem.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	router.ServeHTTP(httptest.NewRecorder(), reqMem)
+
+	addCaseForm := url.Values{"test_case_ids": {"1"}, "assignee_id": {"2"}, "csrf_token": {"admin-csrf"}}
+	reqAddCase := httptest.NewRequest(http.MethodPost, "/executions/1/cases", strings.NewReader(addCaseForm.Encode()))
+	reqAddCase.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqAddCase.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recAddCase := httptest.NewRecorder()
+	router.ServeHTTP(recAddCase, reqAddCase)
+	if recAddCase.Code != http.StatusSeeOther && recAddCase.Code != http.StatusOK {
+		t.Fatalf("expected AddCases to succeed, got %d", recAddCase.Code)
+	}
+
+	// QA engineer cannot transition instance status -> 403.
+	transForm := url.Values{"action": {"start"}, "csrf_token": {"eng-csrf"}}
+	reqTrans := httptest.NewRequest(http.MethodPost, "/executions/1/transition", strings.NewReader(transForm.Encode()))
+	reqTrans.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqTrans.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recTrans := httptest.NewRecorder()
+	router.ServeHTTP(recTrans, reqTrans)
+	if recTrans.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for qa_engineer transitioning instance, got %d", recTrans.Code)
+	}
+
+	// QA engineer records attempt 1 (In progress) and attempt 2 (Failed + evidence upload).
+	run1Form := url.Values{"status": {"In progress"}, "actual_result": {"Started"}, "csrf_token": {"eng-csrf"}}
+	reqRun1 := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(run1Form.Encode()))
+	reqRun1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqRun1.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recRun1 := httptest.NewRecorder()
+	router.ServeHTTP(recRun1, reqRun1)
+	if recRun1.Code != http.StatusSeeOther && recRun1.Code != http.StatusOK {
+		t.Fatalf("expected first execution run to succeed, got %d", recRun1.Code)
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("csrf_token", "eng-csrf")
+	_ = mw.WriteField("status", "Failed")
+	_ = mw.WriteField("actual_result", "Button stayed disabled")
+	_ = mw.WriteField("notes", "Reproduced on Chrome")
+	fw, _ := mw.CreateFormFile("evidence", "error.log")
+	_, _ = fw.Write([]byte("console error: disabled state"))
+	_ = mw.Close()
+
+	reqRun2 := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", &body)
+	reqRun2.Header.Set("Content-Type", mw.FormDataContentType())
+	reqRun2.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recRun2 := httptest.NewRecorder()
+	router.ServeHTTP(recRun2, reqRun2)
+	if recRun2.Code != http.StatusSeeOther && recRun2.Code != http.StatusOK {
+		t.Fatalf("expected second execution run with evidence to succeed, got %d", recRun2.Code)
+	}
+
+	// Verify both historical executions and evidence link appear on the run page.
+	reqHist := httptest.NewRequest(http.MethodGet, "/executions/1/cases/1", nil)
+	reqHist.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recHist := httptest.NewRecorder()
+	router.ServeHTTP(recHist, reqHist)
+	if recHist.Code != http.StatusOK || !strings.Contains(recHist.Body.String(), "In progress") || !strings.Contains(recHist.Body.String(), "Failed") || !strings.Contains(recHist.Body.String(), "error.log") {
+		t.Fatalf("expected execution history with both runs and evidence, got %d", recHist.Code)
+	}
+
+	// Authorized member can download evidence -> 200 with attachment header.
+	reqDL := httptest.NewRequest(http.MethodGet, "/executions/evidence/1", nil)
+	reqDL.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recDL := httptest.NewRecorder()
+	router.ServeHTTP(recDL, reqDL)
+	if recDL.Code != http.StatusOK || !strings.Contains(recDL.Header().Get("Content-Disposition"), "error.log") {
+		t.Fatalf("expected 200 evidence download, got %d", recDL.Code)
+	}
+
+	// Removing an already-executed test case is blocked.
+	remForm := url.Values{"csrf_token": {"admin-csrf"}}
+	reqRem := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/remove", strings.NewReader(remForm.Encode()))
+	reqRem.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqRem.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recRem := httptest.NewRecorder()
+	router.ServeHTTP(recRem, reqRem)
+	if !strings.Contains(recRem.Body.String(), "cannot remove a test case that already has execution records") {
+		t.Fatalf("expected ErrAlreadyExecuted message, got %d", recRem.Code)
+	}
+}
+
+func TestDefectsAndReports(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// Non-member QA engineer cannot report a defect on project 1 -> 403.
+	var badBody bytes.Buffer
+	bmw := multipart.NewWriter(&badBody)
+	_ = bmw.WriteField("csrf_token", "eng-csrf")
+	_ = bmw.WriteField("project_id", "1")
+	_ = bmw.WriteField("title", "Unauthorized bug")
+	_ = bmw.WriteField("severity", "High")
+	_ = bmw.WriteField("priority", "P1")
+	_ = bmw.Close()
+
+	reqBad := httptest.NewRequest(http.MethodPost, "/defects", &badBody)
+	reqBad.Header.Set("Content-Type", bmw.FormDataContentType())
+	reqBad.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recBad := httptest.NewRecorder()
+	router.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-member reporting defect, got %d", recBad.Code)
+	}
+
+	// Admin reports a defect linked to failed execution + evidence.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("csrf_token", "admin-csrf")
+	_ = mw.WriteField("project_id", "1")
+	_ = mw.WriteField("test_execution_id", "1")
+	_ = mw.WriteField("test_case_id", "1")
+	_ = mw.WriteField("title", "Invite button disabled")
+	_ = mw.WriteField("severity", "Critical")
+	_ = mw.WriteField("priority", "P1")
+	fw, _ := mw.CreateFormFile("evidence", "bug.png")
+	_, _ = fw.Write([]byte("fake-png-bytes"))
+	_ = mw.Close()
+
+	reqCreate := httptest.NewRequest(http.MethodPost, "/defects", &body)
+	reqCreate.Header.Set("Content-Type", mw.FormDataContentType())
+	reqCreate.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recCreate := httptest.NewRecorder()
+	router.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusSeeOther && recCreate.Code != http.StatusOK {
+		t.Fatalf("expected defect creation to succeed, got %d", recCreate.Code)
+	}
+
+	// Admin views defect detail and downloads evidence.
+	reqDetail := httptest.NewRequest(http.MethodGet, "/defects/1", nil)
+	reqDetail.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recDetail := httptest.NewRecorder()
+	router.ServeHTTP(recDetail, reqDetail)
+	if recDetail.Code != http.StatusOK || !strings.Contains(recDetail.Body.String(), "BUG-462") || !strings.Contains(recDetail.Body.String(), "bug.png") {
+		t.Fatalf("expected defect detail with BUG-462 and bug.png, got %d", recDetail.Code)
+	}
+
+	reqDL := httptest.NewRequest(http.MethodGet, "/defects/evidence/1", nil)
+	reqDL.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recDL := httptest.NewRecorder()
+	router.ServeHTTP(recDL, reqDL)
+	if recDL.Code != http.StatusOK || !strings.Contains(recDL.Header().Get("Content-Disposition"), "bug.png") {
+		t.Fatalf("expected 200 defect evidence download, got %d", recDL.Code)
+	}
+
+	// Update defect status to Resolved.
+	upForm := url.Values{
+		"title":      {"Invite button disabled"},
+		"severity":   {"Critical"},
+		"priority":   {"P1"},
+		"status":     {"Resolved"},
+		"csrf_token": {"admin-csrf"},
+	}
+	reqUp := httptest.NewRequest(http.MethodPost, "/defects/1/update", strings.NewReader(upForm.Encode()))
+	reqUp.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUp.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recUp := httptest.NewRecorder()
+	router.ServeHTTP(recUp, reqUp)
+	if recUp.Code != http.StatusSeeOther && recUp.Code != http.StatusOK {
+		t.Fatalf("expected defect update to succeed, got %d", recUp.Code)
+	}
+
+	// Reports page renders live summary data.
+	reqRep := httptest.NewRequest(http.MethodGet, "/reports", nil)
+	reqRep.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recRep := httptest.NewRecorder()
+	router.ServeHTTP(recRep, reqRep)
+	if recRep.Code != http.StatusOK || !strings.Contains(recRep.Body.String(), "Project-wise testing summary") || !strings.Contains(recRep.Body.String(), "TaskHub") {
+		t.Fatalf("expected 200 reports page with TaskHub summary, got %d", recRep.Code)
+	}
+}

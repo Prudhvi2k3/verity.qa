@@ -1,0 +1,171 @@
+{{define "content"}}
+{{template "projects_content" .}}
+{{end}}
+
+{{define "projects_content"}}
+<div id="projects-content">
+  <div class="v-page-header">
+    <div class="min-w-0">
+      <p class="v-eyebrow">Portfolio</p>
+      <h1 class="v-page-title">Projects</h1>
+      <p class="v-page-desc">Manage quality work across your software portfolio.</p>
+    </div>
+    {{if .CanCreate}}
+    <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createProjectModal">
+        {{template "icon" "plus"}} Create project
+      </button>
+    </div>
+    {{end}}
+  </div>
+
+  {{if .Notice}}
+  <div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>
+  {{end}}
+  {{if .Error}}
+  <div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+  {{end}}
+
+  <form class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"
+        hx-get="/projects"
+        hx-target="#projects-table"
+        hx-trigger="input changed delay:250ms from:find input, change from:find select">
+    <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1" style="max-width:460px;">
+      <div class="position-relative flex-grow-1">
+        <span class="v-search-icon">{{template "icon" "search"}}</span>
+        <input type="search" name="q" value="{{.Query}}" placeholder="Search by name, code, or owner..." class="v-filter-input w-100" aria-label="Search projects" />
+      </div>
+      <select name="status" class="v-filter-select" aria-label="Filter projects by status">
+        <option value="">All statuses</option>
+        {{range .Statuses}}
+        <option value="{{.}}" {{if eq $.Status .}}selected{{end}}>{{.}}</option>
+        {{end}}
+      </select>
+    </div>
+    <select name="sort" class="v-filter-select" aria-label="Sort projects">
+      <option value="recent" {{if ne .SortBy "name"}}selected{{end}}>Recently updated</option>
+      <option value="name" {{if eq .SortBy "name"}}selected{{end}}>Project name A–Z</option>
+    </select>
+  </form>
+
+  <div id="projects-table">
+    {{template "projects_table" .}}
+  </div>
+</div>
+
+{{if .CanCreate}}
+<div class="modal fade" id="createProjectModal" tabindex="-1" aria-labelledby="createProjectLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold" id="createProjectLabel">Create project</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Add a new software project to the QA portfolio.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/projects" hx-target="#projects-content" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div class="row g-2">
+            <div class="col-8">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project name</label>
+              <input name="name" required placeholder="e.g. TaskHub" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Code (optional)</label>
+              <input name="code" placeholder="Auto" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <input name="description" placeholder="What is this project about?" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div class="row g-2">
+            <div class="col-7">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Owner</label>
+              <select name="owner_id" class="form-select form-select-sm" style="height:36px;">
+                {{range .AllUsers}}
+                <option value="{{.ID}}" {{if eq .ID $.Shell.UserID}}selected{{end}}>{{.FullName}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-5">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Initial status</label>
+              <select name="status" class="form-select form-select-sm" style="height:36px;">
+                <option value="Active">Active</option>
+                <option value="At risk">At risk</option>
+                <option value="On hold">On hold</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Add project</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "projects_table"}}
+<div class="v-table-wrap">
+  <div class="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
+    <div>
+      <p class="mb-0 fw-semibold" style="font-size:12px;">All projects <span class="fw-normal ms-1" style="color:var(--muted-foreground);">{{len .Projects}}</span></p>
+      <p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">PostgreSQL-backed portfolio records</p>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Project</th>
+          <th>Description</th>
+          <th>Owner</th>
+          <th>Status</th>
+          <th class="text-center">Members</th>
+          <th class="text-center">Testing instances</th>
+          <th>Last updated</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Projects}}
+        <tr>
+          <td>
+            <a href="/projects/{{.ID}}" class="d-flex align-items-center gap-2">
+              <span class="v-avatar {{avatarClass .AvatarTone}}">{{.Initials}}</span>
+              <span>
+                <span class="d-block fw-semibold">{{.Name}}</span>
+                <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.Code}}</span>
+              </span>
+            </a>
+          </td>
+          <td style="max-width:260px;color:var(--muted-foreground);" class="text-truncate">{{.Description}}</td>
+          <td>{{.OwnerName}}</td>
+          <td><span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span></td>
+          <td class="text-center" style="font-variant-numeric:tabular-nums;">{{.MemberCount}}</td>
+          <td class="text-center" style="font-variant-numeric:tabular-nums;">{{.InstanceCount}}</td>
+          <td style="color:var(--muted-foreground);white-space:nowrap;">{{.UpdatedAt.Format "Jan 2, 2006"}}</td>
+          <td class="text-end">
+            <a href="/projects/{{.ID}}" aria-label="Open {{.Name}} workspace" class="v-icon-btn">
+              {{template "icon" "arrow-right"}}
+            </a>
+          </td>
+        </tr>
+        {{else}}
+        <tr>
+          <td colspan="8" class="text-center py-5" style="color:var(--muted-foreground);">
+            No projects found. {{if .CanCreate}}Create your first project to get started.{{end}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}

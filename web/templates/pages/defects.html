@@ -1,0 +1,231 @@
+{{define "content"}}
+{{template "defects_content" .}}
+{{end}}
+
+{{define "defects_content"}}
+<div id="defects-content">
+  <div class="v-page-header">
+    <div class="min-w-0">
+      <p class="v-eyebrow">Issue tracking</p>
+      <h1 class="v-page-title">Defects</h1>
+      <p class="v-page-desc">Report, triage, and track defects linked to projects, test cases, and failed runs.</p>
+    </div>
+    {{if .CanCreate}}
+    <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createDefectModal">
+        {{template "icon" "plus"}} Report defect
+      </button>
+    </div>
+    {{end}}
+  </div>
+
+  {{if .Notice}}
+  <div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>
+  {{end}}
+  {{if .Error}}
+  <div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+  {{end}}
+
+  <form class="d-flex flex-wrap align-items-center gap-2 mb-3"
+        hx-get="/defects"
+        hx-target="#defects-table"
+        hx-trigger="input changed delay:250ms from:find input, change from:find select">
+    <div class="position-relative flex-grow-1" style="min-width:200px;max-width:280px;">
+      <span class="v-search-icon">{{template "icon" "search"}}</span>
+      <input type="search" name="q" value="{{.Filter.Query}}" placeholder="Search BUG-ID or title..." class="v-filter-input w-100" aria-label="Search defects" />
+    </div>
+    <select name="project" class="v-filter-select" aria-label="Filter by project">
+      <option value="0">All projects</option>
+      {{range .Projects}}
+      <option value="{{.ID}}" {{if eq $.Filter.ProjectID .ID}}selected{{end}}>{{.Name}}</option>
+      {{end}}
+    </select>
+    <select name="severity" class="v-filter-select" aria-label="Filter by severity">
+      <option value="">All severities</option>
+      {{range .Severities}}
+      <option value="{{.}}" {{if eq $.Filter.Severity .}}selected{{end}}>{{.}}</option>
+      {{end}}
+    </select>
+    <select name="status" class="v-filter-select" aria-label="Filter by status">
+      <option value="">All statuses</option>
+      {{range .Statuses}}
+      <option value="{{.}}" {{if eq $.Filter.Status .}}selected{{end}}>{{.}}</option>
+      {{end}}
+    </select>
+    <select name="sort" class="v-filter-select ms-auto" aria-label="Sort defects">
+      <option value="updated" {{if eq .Filter.SortBy "updated"}}selected{{end}}>Recently updated</option>
+      <option value="severity" {{if eq .Filter.SortBy "severity"}}selected{{end}}>Severity</option>
+      <option value="status" {{if eq .Filter.SortBy "status"}}selected{{end}}>Status</option>
+    </select>
+  </form>
+
+  <div id="defects-table">
+    {{template "defects_table" .}}
+  </div>
+</div>
+
+{{if .CanCreate}}
+<div class="modal fade" id="createDefectModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold">Report defect</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Creates a unique BUG-XXXX record linked to your project.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form method="post" action="/defects" enctype="multipart/form-data"
+            hx-post="/defects" hx-encoding="multipart/form-data" hx-target="#defects-content" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div class="row g-2">
+            <div class="col-8">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>
+              <input name="title" required placeholder="e.g. Invite email button remains disabled" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project</label>
+              <select name="project_id" required class="form-select form-select-sm" style="height:36px;">
+                {{range .Projects}}
+                <option value="{{.ID}}">{{.Code}} · {{.Name}}</option>
+                {{end}}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <textarea name="description" rows="2" placeholder="Describe the issue and impact" class="form-control form-control-sm"></textarea>
+          </div>
+          <div class="row g-2">
+            <div class="col-3">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Severity</label>
+              <select name="severity" class="form-select form-select-sm" style="height:36px;">
+                {{range .Severities}}
+                <option value="{{.}}" {{if eq . "Medium"}}selected{{end}}>{{.}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-3">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Priority</label>
+              <select name="priority" class="form-select form-select-sm" style="height:36px;">
+                {{range .Priorities}}
+                <option value="{{.}}" {{if eq . "P2"}}selected{{end}}>{{.}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Assignee</label>
+              <select name="assignee_id" class="form-select form-select-sm" style="height:36px;">
+                <option value="0">Unassigned</option>
+                {{range .AllUsers}}
+                <option value="{{.ID}}">{{.FullName}}</option>
+                {{end}}
+              </select>
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Related test case (optional)</label>
+              <select name="test_case_id" class="form-select form-select-sm" style="height:36px;">
+                <option value="0">None</option>
+                {{range .TestCases}}
+                <option value="{{.ID}}">{{.Code}} · {{.Title}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Failed execution (optional)</label>
+              <select name="test_execution_id" class="form-select form-select-sm" style="height:36px;">
+                <option value="0">None</option>
+                {{range .FailedRuns}}
+                <option value="{{.ExecutionID}}">#{{.ExecutionID}} · {{.TestCaseCode}} ({{.InstanceName}})</option>
+                {{end}}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Reproduction steps (one per line)</label>
+            <textarea name="reproduction_steps" rows="3" placeholder="1. Open settings&#10;2. Enter email..." class="form-control form-control-sm"></textarea>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Expected behavior</label>
+              <textarea name="expected_behavior" rows="2" class="form-control form-control-sm"></textarea>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Actual behavior</label>
+              <textarea name="actual_behavior" rows="2" class="form-control form-control-sm"></textarea>
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Evidence attachment (optional, max 10 MB)</label>
+            <input name="evidence" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Report defect</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "defects_table"}}
+<div class="v-table-wrap">
+  <div class="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
+    <span class="fw-semibold" style="font-size:12px;">Defects <span class="fw-normal ms-1" style="color:var(--muted-foreground);">{{len .Defects}}</span></span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Defect</th>
+          <th>Project</th>
+          <th>Severity</th>
+          <th>Priority</th>
+          <th>Status</th>
+          <th>Assignee</th>
+          <th>Updated</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Defects}}
+        <tr>
+          <td>
+            <a href="/defects/{{.ID}}" class="d-block">
+              <span class="d-block fw-semibold">{{.Title}}</span>
+              <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.Code}}{{if .TestCaseCode}} · {{.TestCaseCode}}{{end}}</span>
+            </a>
+          </td>
+          <td>{{.ProjectName}}</td>
+          <td><span class="v-sev-badge {{severityClass .Severity}}">{{.Severity}}</span></td>
+          <td style="color:var(--muted-foreground);">{{.Priority}}</td>
+          <td><span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span></td>
+          <td>
+            {{if .AssigneeName}}
+            <div class="d-inline-flex align-items-center gap-1">
+              <span class="v-avatar {{avatarClass .AssigneeTone}}" style="width:22px;height:22px;font-size:9px;">{{.AssigneeInitials}}</span>
+              <span>{{.AssigneeName}}</span>
+            </div>
+            {{else}}<span style="color:var(--muted-foreground);">Unassigned</span>{{end}}
+          </td>
+          <td style="color:var(--muted-foreground);white-space:nowrap;">{{.UpdatedAt.Format "Jan 2, 2006"}}</td>
+          <td class="text-end">
+            <a href="/defects/{{.ID}}" aria-label="View {{.Code}}" class="v-icon-btn">{{template "icon" "arrow-right"}}</a>
+          </td>
+        </tr>
+        {{else}}
+        <tr>
+          <td colspan="8" class="text-center py-5" style="color:var(--muted-foreground);">No defects match the selected filters.</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}

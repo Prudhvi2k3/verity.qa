@@ -1,0 +1,16 @@
+{{define "page_header"}}
+<div class="v-page-header">
+  <div class="min-w-0">
+    {{if .Eyebrow}}<p class="v-eyebrow">{{.Eyebrow}}</p>{{end}}
+    <h1 class="v-page-title">{{.Title}}</h1>
+    {{if .Description}}<p class="v-page-desc">{{.Description}}</p>{{end}}
+  </div>
+  {{if .ActionLabel}}
+  <div class="d-flex flex-shrink-0 align-items-center gap-2">
+    <a href="{{.ActionHref}}" class="v-btn-outline-sm">
+      {{.ActionLabel}} {{template "icon" "arrow-right"}}
+    </a>
+  </div>
+  {{end}}
+</div>
+{{end}}

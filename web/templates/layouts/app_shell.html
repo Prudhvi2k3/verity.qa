@@ -1,0 +1,29 @@
+{{define "app_shell"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="csrf-token" content="{{.Shell.CSRFToken}}" />
+  <title>{{.Shell.PageTitle}}</title>
+  <meta name="description" content="A focused workspace for software quality operations, test execution and release readiness." />
+  <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css" />
+  <link rel="stylesheet" href="/static/css/verity.css" />
+</head>
+<body>
+  <div class="v-shell">
+    {{template "sidebar" .Shell}}
+    <div class="v-main-col">
+      {{template "topbar" .Shell}}
+      <main class="v-main">
+        <div id="main-content" class="v-container">
+          {{block "content" .}}{{end}}
+        </div>
+      </main>
+    </div>
+  </div>
+  <script src="/static/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script src="/static/vendor/htmx/htmx.min.js"></script>
+  <script src="/static/js/verity.js"></script>
+</body>
+</html>
+{{end}}

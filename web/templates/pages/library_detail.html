@@ -1,0 +1,231 @@
+{{define "content"}}
+<div id="library-detail-content">
+  {{template "library_detail_content" .}}
+</div>
+{{end}}
+
+{{define "library_detail_content"}}
+<div class="mb-3 d-flex align-items-center justify-content-between">
+  <a href="/library" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
+    {{template "icon" "arrow-left"}} Test case library
+  </a>
+  <span style="font-size:11px;color:var(--muted-foreground);">
+    Latest: <strong style="color:var(--foreground);">v{{.TestCase.CurrentVersionNumber}}</strong>
+    {{if ne .SelectedVersion.VersionNumber .TestCase.CurrentVersionNumber}}
+    · Viewing historical <strong style="color:var(--status-blocked);">v{{.SelectedVersion.VersionNumber}}</strong>
+    {{end}}
+  </span>
+</div>
+
+<div class="v-page-header">
+  <div class="min-w-0">
+    <p class="v-eyebrow">{{.TestCase.Code}} · {{.TestCase.CategoryName}}{{if .TestCase.Module}} · {{.TestCase.Module}}{{end}}</p>
+    <h1 class="v-page-title">{{.SelectedVersion.Title}}</h1>
+    {{if .SelectedVersion.Description}}<p class="v-page-desc">{{.SelectedVersion.Description}}</p>{{end}}
+  </div>
+  {{if .CanManage}}
+  <div class="d-flex flex-shrink-0 align-items-center gap-2">
+    <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#editTestCaseModal">
+      {{template "icon" "edit-3"}} New revision
+    </button>
+    {{if ne .TestCase.Status "Archived"}}
+    <form class="m-0"
+          hx-post="/library/{{.TestCase.ID}}/archive"
+          hx-target="#library-detail-content"
+          hx-swap="innerHTML"
+          hx-confirm="Archive {{.TestCase.Code}}? Historical versions and execution records will remain preserved.">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <button type="submit" class="v-btn-outline-sm">
+        {{template "icon" "archive"}} Archive
+      </button>
+    </form>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+
+{{if .Notice}}
+<div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>
+{{end}}
+{{if .Error}}
+<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+{{end}}
+
+<div class="v-grid-health" style="margin-top:0;">
+  <!-- Selected Version Specification -->
+  <section class="v-panel">
+    <div class="v-panel-header">
+      <div>
+        <h2 class="v-panel-title">Specification · v{{.SelectedVersion.VersionNumber}}</h2>
+        <p class="v-panel-subtitle">Authored by {{.SelectedVersion.CreatedByName}} on {{.SelectedVersion.CreatedAt.Format "Jan 2, 2006 15:04"}}</p>
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <span class="v-sev-badge {{severityClass .TestCase.Priority}}">{{.TestCase.Priority}}</span>
+        <span class="v-status-badge {{statusClass .TestCase.Status}}"><span class="v-status-dot"></span>{{.TestCase.Status}}</span>
+      </div>
+    </div>
+
+    <div class="p-3 d-flex flex-column gap-3" style="font-size:12px;">
+      <div class="row g-2">
+        <div class="col-6">
+          <div class="rounded border p-2">
+            <p class="mb-1 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Created by</p>
+            <p class="mb-0 fw-medium">{{.TestCase.CreatedByName}}</p>
+          </div>
+        </div>
+        <div class="col-6">
+          <div class="rounded border p-2">
+            <p class="mb-1 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Last updated by</p>
+            <p class="mb-0 fw-medium">{{.TestCase.UpdatedByName}}</p>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h3 class="fw-semibold mb-1" style="font-size:12px;">Preconditions</h3>
+        <p class="mb-0" style="color:var(--muted-foreground);line-height:1.5;">
+          {{if .SelectedVersion.Preconditions}}{{.SelectedVersion.Preconditions}}{{else}}None specified.{{end}}
+        </p>
+      </div>
+
+      <div>
+        <h3 class="fw-semibold mb-1" style="font-size:12px;">Test inputs / data</h3>
+        <p class="mb-0" style="color:var(--muted-foreground);line-height:1.5;">
+          {{if .SelectedVersion.TestInputs}}{{.SelectedVersion.TestInputs}}{{else}}None specified.{{end}}
+        </p>
+      </div>
+
+      <div>
+        <h3 class="fw-semibold mb-2" style="font-size:12px;">Ordered execution steps</h3>
+        <ol class="list-unstyled d-flex flex-column gap-2 mb-0">
+          {{range $idx, $step := .SelectedVersion.Steps}}
+          <li class="d-flex align-items-start gap-2">
+            <span class="d-inline-flex align-items-center justify-content-center rounded-circle flex-shrink-0 fw-medium"
+                  style="width:20px;height:20px;font-size:10px;background-color:var(--muted);">{{add $idx 1}}</span>
+            <span style="color:var(--muted-foreground);line-height:1.5;">{{$step}}</span>
+          </li>
+          {{end}}
+        </ol>
+      </div>
+
+      <div class="rounded p-3" style="background-color:color-mix(in oklch, var(--muted) 55%, transparent);">
+        <h3 class="fw-semibold mb-1" style="font-size:12px;">Expected result</h3>
+        <p class="mb-0" style="color:var(--muted-foreground);line-height:1.5;">{{.SelectedVersion.ExpectedResult}}</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Immutable Version History -->
+  <section class="v-panel">
+    <div class="v-panel-header">
+      <div>
+        <h2 class="v-panel-title">Version history</h2>
+        <p class="v-panel-subtitle">Immutable snapshots ({{len .Versions}} total)</p>
+      </div>
+    </div>
+    <div class="v-divide-y">
+      {{range .Versions}}
+      <a href="/library/{{$.TestCase.ID}}?version={{.VersionNumber}}"
+         hx-get="/library/{{$.TestCase.ID}}?version={{.VersionNumber}}"
+         hx-target="#library-detail-content"
+         hx-push-url="true"
+         class="d-block px-3 py-2 v-hover-row {{if eq .VersionNumber $.SelectedVersion.VersionNumber}}bg-light{{end}}">
+        <div class="d-flex align-items-center justify-content-between">
+          <span class="fw-semibold" style="font-size:12px;">
+            v{{.VersionNumber}}
+            {{if eq .VersionNumber $.TestCase.CurrentVersionNumber}}
+            <span class="ms-1 v-status-badge v-badge-pass" style="font-size:10px;">Latest</span>
+            {{end}}
+          </span>
+          <span style="font-size:10px;color:var(--muted-foreground);">{{.CreatedAt.Format "Jan 2, 15:04"}}</span>
+        </div>
+        <p class="mt-1 mb-0 text-truncate" style="font-size:11px;color:var(--muted-foreground);">{{.Title}}</p>
+        <p class="mt-0 mb-0" style="font-size:10px;color:var(--muted-foreground);">By {{.CreatedByName}}</p>
+      </a>
+      {{end}}
+    </div>
+  </section>
+</div>
+
+{{if .CanManage}}
+<!-- Edit / New Revision Modal -->
+<div class="modal fade" id="editTestCaseModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold">Revise {{.TestCase.Code}} (creates v{{add .TestCase.CurrentVersionNumber 1}})</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Previous versions remain immutable for historical executions.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/library/{{.TestCase.ID}}/update" hx-target="#library-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>
+            <input name="title" required value="{{.TestCase.Title}}" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <input name="description" value="{{.TestCase.Description}}" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div class="row g-2">
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Category</label>
+              <select name="category_id" class="form-select form-select-sm" style="height:36px;">
+                {{range .Categories}}
+                <option value="{{.ID}}" {{if eq .ID $.TestCase.CategoryID}}selected{{end}}>{{.Name}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-3">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Module</label>
+              <input name="module" value="{{.TestCase.Module}}" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-3">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Priority</label>
+              <select name="priority" class="form-select form-select-sm" style="height:36px;">
+                {{range .Priorities}}
+                <option value="{{.}}" {{if eq . $.TestCase.Priority}}selected{{end}}>{{.}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-2">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Status</label>
+              <select name="status" class="form-select form-select-sm" style="height:36px;">
+                {{range .Statuses}}
+                <option value="{{.}}" {{if eq . $.TestCase.Status}}selected{{end}}>{{.}}</option>
+                {{end}}
+              </select>
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Preconditions</label>
+              <textarea name="preconditions" rows="2" class="form-control form-control-sm">{{.TestCase.Preconditions}}</textarea>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Test inputs / data</label>
+              <textarea name="test_inputs" rows="2" class="form-control form-control-sm">{{.TestCase.TestInputs}}</textarea>
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Ordered test steps (one per line)</label>
+            <textarea name="steps" rows="4" required class="form-control form-control-sm">{{.StepsText}}</textarea>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Expected result</label>
+            <textarea name="expected_result" rows="2" required class="form-control form-control-sm">{{.TestCase.ExpectedResult}}</textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">Save as v{{add .TestCase.CurrentVersionNumber 1}}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}

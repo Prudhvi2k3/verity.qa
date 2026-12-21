@@ -1,0 +1,604 @@
+package projects
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"verity-qa/internal/auth"
+	"verity-qa/internal/users"
+)
+
+var (
+	ErrProjectNotFound = errors.New("project not found")
+	ErrForbidden       = errors.New("you do not have permission to access or modify this project")
+	ErrDuplicateCode   = errors.New("a project with this code already exists")
+	ErrInvalidStatus   = errors.New("invalid project status")
+	ErrInvalidRole     = errors.New("invalid project role")
+	ErrOwnerRemoval    = errors.New("cannot remove the project owner; reassign ownership first")
+)
+
+var (
+	ValidStatuses     = []string{"Active", "At risk", "On hold", "Completed", "Archived"}
+	ValidProjectRoles = []string{"project_owner", "qa_lead", "qa_engineer", "developer", "viewer"}
+)
+
+// Project represents a software project in the QA portfolio.
+type Project struct {
+	ID            int64
+	Code          string
+	Name          string
+	Description   string
+	OwnerID       int64
+	OwnerName     string
+	OwnerInitials string
+	OwnerTone     string
+	Status        string
+	Initials      string
+	AvatarTone    string
+	InstanceCount int
+	MemberCount   int
+	ArchivedAt    *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// Member represents a user assigned to a project with a project-level role.
+type Member struct {
+	ProjectID   int64
+	UserID      int64
+	FullName    string
+	Email       string
+	Initials    string
+	AvatarTone  string
+	GlobalRole  string
+	ProjectRole string
+	AddedAt     time.Time
+}
+
+// AuditEntry represents a recent project audit log item.
+type AuditEntry struct {
+	ActorName string
+	Action    string
+	Summary   string
+	CreatedAt time.Time
+}
+
+// CreateInput holds fields for creating a project.
+type CreateInput struct {
+	Code        string
+	Name        string
+	Description string
+	OwnerID     int64
+	Status      string
+}
+
+// UpdateInput holds fields for updating a project.
+type UpdateInput struct {
+	Name        string
+	Description string
+	OwnerID     int64
+	Status      string
+}
+
+// Repository defines project persistence operations for handlers and tests.
+type Repository interface {
+	List(ctx context.Context, actor *auth.SessionUser, query, status, sortBy string) ([]Project, error)
+	GetDetail(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, []Member, []AuditEntry, string, error)
+	Create(ctx context.Context, input CreateInput, actor *auth.SessionUser) (Project, error)
+	Update(ctx context.Context, projectID int64, input UpdateInput, actor *auth.SessionUser) (Project, error)
+	Archive(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error)
+	UpsertMember(ctx context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error
+	RemoveMember(ctx context.Context, projectID, userID int64, actor *auth.SessionUser) error
+}
+
+// Store implements Repository backed by PostgreSQL.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// NewStore creates a PostgreSQL-backed project store.
+func NewStore(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool}
+}
+
+// IsValidStatus reports whether status is allowed by the database constraint.
+func IsValidStatus(status string) bool {
+	for _, s := range ValidStatuses {
+		if s == status {
+			return true
+		}
+	}
+	return false
+}
+
+// IsValidProjectRole reports whether role is allowed in project_members.
+func IsValidProjectRole(role string) bool {
+	for _, r := range ValidProjectRoles {
+		if r == role {
+			return true
+		}
+	}
+	return false
+}
+
+// CanCreateProject reports whether a user's global role permits creating projects.
+func CanCreateProject(user *auth.SessionUser) bool {
+	if user == nil {
+		return false
+	}
+	return user.Role == "admin" || user.Role == "qa_lead"
+}
+
+// CanManageProject reports whether a global or project-level role can edit/archive/manage members.
+func CanManageProject(user *auth.SessionUser, projectRole string) bool {
+	if user == nil {
+		return false
+	}
+	if user.Role == "admin" {
+		return true
+	}
+	return projectRole == "project_owner" || projectRole == "qa_lead"
+}
+
+// List returns projects visible to actor, filtered by search query, status, and sort order.
+func (s *Store) List(ctx context.Context, actor *auth.SessionUser, query, status, sortBy string) ([]Project, error) {
+	isAdmin := actor != nil && actor.Role == "admin"
+	var actorID int64
+	if actor != nil {
+		actorID = actor.ID
+	}
+
+	orderClause := "p.updated_at DESC, p.id DESC"
+	if sortBy == "name" {
+		orderClause = "LOWER(p.name) ASC, p.id ASC"
+	}
+
+	sql := fmt.Sprintf(`
+		SELECT p.id, p.code, p.name, p.description, p.owner_id,
+		       u.full_name, u.initials, u.avatar_tone,
+		       p.status, p.initials, p.avatar_tone,
+		       (SELECT COUNT(*) FROM testing_instances ti WHERE ti.project_id = p.id) AS instance_count,
+		       (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
+		       p.archived_at, p.created_at, p.updated_at
+		FROM projects p
+		JOIN users u ON u.id = p.owner_id
+		WHERE ($1 = TRUE OR p.owner_id = $2 OR EXISTS (
+		          SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $2
+		      ))
+		  AND ($3 = '' OR LOWER(p.name) LIKE '%%' || LOWER($3) || '%%'
+		               OR LOWER(p.code) LIKE '%%' || LOWER($3) || '%%'
+		               OR LOWER(u.full_name) LIKE '%%' || LOWER($3) || '%%')
+		  AND ($4 = '' OR p.status = $4)
+		ORDER BY %s
+	`, orderClause)
+
+	rows, err := s.pool.Query(ctx, sql, isAdmin, actorID, strings.TrimSpace(query), strings.TrimSpace(status))
+	if err != nil {
+		return nil, fmt.Errorf("listing projects: %w", err)
+	}
+	defer rows.Close()
+
+	var result []Project
+	for rows.Next() {
+		var p Project
+		if err := rows.Scan(
+			&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID,
+			&p.OwnerName, &p.OwnerInitials, &p.OwnerTone,
+			&p.Status, &p.Initials, &p.AvatarTone,
+			&p.InstanceCount, &p.MemberCount,
+			&p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scanning project row: %w", err)
+		}
+		result = append(result, p)
+	}
+	return result, rows.Err()
+}
+
+// GetDetail fetches a project, its members, recent audit history, and the actor's effective project role.
+func (s *Store) GetDetail(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, []Member, []AuditEntry, string, error) {
+	const projSQL = `
+		SELECT p.id, p.code, p.name, p.description, p.owner_id,
+		       u.full_name, u.initials, u.avatar_tone,
+		       p.status, p.initials, p.avatar_tone,
+		       (SELECT COUNT(*) FROM testing_instances ti WHERE ti.project_id = p.id) AS instance_count,
+		       (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
+		       p.archived_at, p.created_at, p.updated_at
+		FROM projects p
+		JOIN users u ON u.id = p.owner_id
+		WHERE p.id = $1
+	`
+	var p Project
+	err := s.pool.QueryRow(ctx, projSQL, projectID).Scan(
+		&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID,
+		&p.OwnerName, &p.OwnerInitials, &p.OwnerTone,
+		&p.Status, &p.Initials, &p.AvatarTone,
+		&p.InstanceCount, &p.MemberCount,
+		&p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Project{}, nil, nil, "", ErrProjectNotFound
+		}
+		return Project{}, nil, nil, "", fmt.Errorf("fetching project %d: %w", projectID, err)
+	}
+
+	effectiveRole, err := s.resolveAccess(ctx, projectID, p.OwnerID, actor)
+	if err != nil {
+		return Project{}, nil, nil, "", err
+	}
+
+	const membersSQL = `
+		SELECT pm.project_id, pm.user_id, u.full_name, u.email, u.initials, u.avatar_tone, u.role, pm.project_role, pm.added_at
+		FROM project_members pm
+		JOIN users u ON u.id = pm.user_id
+		WHERE pm.project_id = $1
+		ORDER BY (pm.project_role = 'project_owner') DESC, u.full_name ASC
+	`
+	mRows, err := s.pool.Query(ctx, membersSQL, projectID)
+	if err != nil {
+		return Project{}, nil, nil, "", fmt.Errorf("fetching project members: %w", err)
+	}
+	defer mRows.Close()
+
+	var members []Member
+	for mRows.Next() {
+		var m Member
+		if err := mRows.Scan(&m.ProjectID, &m.UserID, &m.FullName, &m.Email, &m.Initials, &m.AvatarTone, &m.GlobalRole, &m.ProjectRole, &m.AddedAt); err != nil {
+			return Project{}, nil, nil, "", fmt.Errorf("scanning project member: %w", err)
+		}
+		members = append(members, m)
+	}
+	if err := mRows.Err(); err != nil {
+		return Project{}, nil, nil, "", err
+	}
+
+	const auditSQL = `
+		SELECT COALESCE(u.full_name, 'System'), a.action, a.summary, a.created_at
+		FROM audit_logs a
+		LEFT JOIN users u ON u.id = a.actor_id
+		WHERE a.project_id = $1
+		ORDER BY a.created_at DESC
+		LIMIT 10
+	`
+	aRows, err := s.pool.Query(ctx, auditSQL, projectID)
+	if err != nil {
+		return Project{}, nil, nil, "", fmt.Errorf("fetching project audit logs: %w", err)
+	}
+	defer aRows.Close()
+
+	var logs []AuditEntry
+	for aRows.Next() {
+		var entry AuditEntry
+		if err := aRows.Scan(&entry.ActorName, &entry.Action, &entry.Summary, &entry.CreatedAt); err != nil {
+			return Project{}, nil, nil, "", fmt.Errorf("scanning project audit log: %w", err)
+		}
+		logs = append(logs, entry)
+	}
+	if err := aRows.Err(); err != nil {
+		return Project{}, nil, nil, "", err
+	}
+
+	return p, members, logs, effectiveRole, nil
+}
+
+// Create inserts a new project, assigns the owner in project_members, and logs the action in one transaction.
+func (s *Store) Create(ctx context.Context, input CreateInput, actor *auth.SessionUser) (Project, error) {
+	if !CanCreateProject(actor) {
+		return Project{}, ErrForbidden
+	}
+
+	status := strings.TrimSpace(input.Status)
+	if status == "" {
+		status = "Active"
+	}
+	if !IsValidStatus(status) {
+		return Project{}, ErrInvalidStatus
+	}
+
+	ownerID := input.OwnerID
+	if ownerID <= 0 {
+		ownerID = actor.ID
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Project{}, fmt.Errorf("starting transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	code := strings.TrimSpace(strings.ToUpper(input.Code))
+	if code == "" {
+		var nextNum int64
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM projects`).Scan(&nextNum); err != nil {
+			return Project{}, fmt.Errorf("generating project code: %w", err)
+		}
+		code = fmt.Sprintf("PRJ-%03d", nextNum)
+	}
+
+	initials := users.ComputeInitials(input.Name)
+
+	const insertSQL = `
+		INSERT INTO projects (code, name, description, owner_id, status, initials, avatar_tone)
+		VALUES ($1, $2, $3, $4, $5, $6, 'indigo')
+		RETURNING id, code, name, description, owner_id, status, initials, avatar_tone, archived_at, created_at, updated_at
+	`
+	var p Project
+	err = tx.QueryRow(ctx, insertSQL,
+		code,
+		strings.TrimSpace(input.Name),
+		strings.TrimSpace(input.Description),
+		ownerID,
+		status,
+		initials,
+	).Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.Initials, &p.AvatarTone, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Project{}, ErrDuplicateCode
+		}
+		return Project{}, fmt.Errorf("inserting project: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO project_members (project_id, user_id, project_role) VALUES ($1, $2, 'project_owner')
+		 ON CONFLICT (project_id, user_id) DO UPDATE SET project_role = 'project_owner'`,
+		p.ID, ownerID,
+	); err != nil {
+		return Project{}, fmt.Errorf("adding project owner to members: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+		 VALUES ($1, $2, 'project', $2, 'created', $3)`,
+		actor.ID, p.ID, fmt.Sprintf("Created project %s (%s)", p.Name, p.Code),
+	); err != nil {
+		return Project{}, fmt.Errorf("recording project audit log: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, fmt.Errorf("committing project creation: %w", err)
+	}
+	return p, nil
+}
+
+// Update edits project details and ensures the owner remains a project member.
+func (s *Store) Update(ctx context.Context, projectID int64, input UpdateInput, actor *auth.SessionUser) (Project, error) {
+	if !IsValidStatus(input.Status) {
+		return Project{}, ErrInvalidStatus
+	}
+
+	role, err := s.checkManagePermission(ctx, projectID, actor)
+	if err != nil {
+		return Project{}, err
+	}
+	_ = role
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Project{}, fmt.Errorf("starting transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	initials := users.ComputeInitials(input.Name)
+	const updateSQL = `
+		UPDATE projects
+		SET name = $1,
+		    description = $2,
+		    owner_id = $3,
+		    status = $4,
+		    initials = $5,
+		    archived_at = CASE WHEN $4 = 'Archived' THEN COALESCE(archived_at, NOW()) ELSE NULL END,
+		    updated_at = NOW()
+		WHERE id = $6
+		RETURNING id, code, name, description, owner_id, status, initials, avatar_tone, archived_at, created_at, updated_at
+	`
+	var p Project
+	err = tx.QueryRow(ctx, updateSQL,
+		strings.TrimSpace(input.Name),
+		strings.TrimSpace(input.Description),
+		input.OwnerID,
+		input.Status,
+		initials,
+		projectID,
+	).Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.Initials, &p.AvatarTone, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Project{}, ErrProjectNotFound
+		}
+		return Project{}, fmt.Errorf("updating project %d: %w", projectID, err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO project_members (project_id, user_id, project_role) VALUES ($1, $2, 'project_owner')
+		 ON CONFLICT (project_id, user_id) DO UPDATE SET project_role = 'project_owner'`,
+		projectID, input.OwnerID,
+	); err != nil {
+		return Project{}, fmt.Errorf("updating project owner membership: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+		 VALUES ($1, $2, 'project', $2, 'updated', $3)`,
+		actor.ID, projectID, fmt.Sprintf("Updated project %s (%s)", p.Name, p.Status),
+	); err != nil {
+		return Project{}, fmt.Errorf("recording project update audit log: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, fmt.Errorf("committing project update: %w", err)
+	}
+	return p, nil
+}
+
+// Archive marks a project as Archived in a transaction with an audit entry.
+func (s *Store) Archive(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error) {
+	if _, err := s.checkManagePermission(ctx, projectID, actor); err != nil {
+		return Project{}, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Project{}, fmt.Errorf("starting transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	const sql = `
+		UPDATE projects
+		SET status = 'Archived', archived_at = COALESCE(archived_at, NOW()), updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, code, name, description, owner_id, status, initials, avatar_tone, archived_at, created_at, updated_at
+	`
+	var p Project
+	err = tx.QueryRow(ctx, sql, projectID).
+		Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.Initials, &p.AvatarTone, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Project{}, ErrProjectNotFound
+		}
+		return Project{}, fmt.Errorf("archiving project %d: %w", projectID, err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+		 VALUES ($1, $2, 'project', $2, 'archived', $3)`,
+		actor.ID, projectID, fmt.Sprintf("Archived project %s", p.Name),
+	); err != nil {
+		return Project{}, fmt.Errorf("recording project archive audit log: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, fmt.Errorf("committing project archive: %w", err)
+	}
+	return p, nil
+}
+
+// UpsertMember adds a user to a project or updates their project-level role.
+func (s *Store) UpsertMember(ctx context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error {
+	if !IsValidProjectRole(projectRole) {
+		return ErrInvalidRole
+	}
+	if _, err := s.checkManagePermission(ctx, projectID, actor); err != nil {
+		return err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("starting transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO project_members (project_id, user_id, project_role)
+		 VALUES ($1, $2, $3)
+		 ON CONFLICT (project_id, user_id) DO UPDATE SET project_role = EXCLUDED.project_role`,
+		projectID, userID, projectRole,
+	); err != nil {
+		return fmt.Errorf("assigning project member: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+		 VALUES ($1, $2, 'project_member', $3, 'assigned', $4)`,
+		actor.ID, projectID, userID, fmt.Sprintf("Assigned user #%d as %s", userID, projectRole),
+	); err != nil {
+		return fmt.Errorf("recording member audit log: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+// RemoveMember removes a user from a project unless they are the current project owner.
+func (s *Store) RemoveMember(ctx context.Context, projectID, userID int64, actor *auth.SessionUser) error {
+	if _, err := s.checkManagePermission(ctx, projectID, actor); err != nil {
+		return err
+	}
+
+	var ownerID int64
+	err := s.pool.QueryRow(ctx, `SELECT owner_id FROM projects WHERE id = $1`, projectID).Scan(&ownerID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrProjectNotFound
+		}
+		return fmt.Errorf("checking project owner: %w", err)
+	}
+	if ownerID == userID {
+		return ErrOwnerRemoval
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("starting transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE project_id = $1 AND user_id = $2`, projectID, userID); err != nil {
+		return fmt.Errorf("removing project member: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+		 VALUES ($1, $2, 'project_member', $3, 'removed', $4)`,
+		actor.ID, projectID, userID, fmt.Sprintf("Removed user #%d from project", userID),
+	); err != nil {
+		return fmt.Errorf("recording member removal audit log: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (s *Store) resolveAccess(ctx context.Context, projectID, ownerID int64, actor *auth.SessionUser) (string, error) {
+	if actor == nil {
+		return "", ErrForbidden
+	}
+	if actor.Role == "admin" {
+		return "admin", nil
+	}
+	if ownerID == actor.ID {
+		return "project_owner", nil
+	}
+
+	var role string
+	err := s.pool.QueryRow(ctx,
+		`SELECT project_role FROM project_members WHERE project_id = $1 AND user_id = $2`,
+		projectID, actor.ID,
+	).Scan(&role)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrForbidden
+		}
+		return "", fmt.Errorf("checking project membership: %w", err)
+	}
+	return role, nil
+}
+
+func (s *Store) checkManagePermission(ctx context.Context, projectID int64, actor *auth.SessionUser) (string, error) {
+	var ownerID int64
+	err := s.pool.QueryRow(ctx, `SELECT owner_id FROM projects WHERE id = $1`, projectID).Scan(&ownerID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrProjectNotFound
+		}
+		return "", fmt.Errorf("checking project %d: %w", projectID, err)
+	}
+
+	role, err := s.resolveAccess(ctx, projectID, ownerID, actor)
+	if err != nil {
+		return "", err
+	}
+	if !CanManageProject(actor, role) {
+		return "", ErrForbidden
+	}
+	return role, nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}

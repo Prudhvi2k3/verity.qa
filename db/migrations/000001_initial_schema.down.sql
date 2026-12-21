@@ -1,0 +1,15 @@
+DROP TABLE IF EXISTS audit_logs;
+DROP TABLE IF EXISTS requirement_test_cases;
+DROP TABLE IF EXISTS requirements;
+DROP TABLE IF EXISTS evidence_attachments;
+DROP TABLE IF EXISTS defects;
+DROP TABLE IF EXISTS test_executions;
+DROP TABLE IF EXISTS test_instance_cases;
+DROP TABLE IF EXISTS testing_instances;
+DROP TABLE IF EXISTS test_plans;
+DROP TABLE IF EXISTS test_case_versions;
+DROP TABLE IF EXISTS test_cases;
+DROP TABLE IF EXISTS test_categories;
+DROP TABLE IF EXISTS project_members;
+DROP TABLE IF EXISTS projects;
+DROP TABLE IF EXISTS users;

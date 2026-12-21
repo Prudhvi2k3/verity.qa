@@ -1,0 +1,311 @@
+{{define "content"}}
+<div id="execution-detail-content">
+  {{template "execution_detail_content" .}}
+</div>
+{{end}}
+
+{{define "execution_detail_content"}}
+<div class="mb-3 d-flex align-items-center justify-content-between">
+  <a href="/executions" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
+    {{template "icon" "arrow-left"}} All testing instances
+  </a>
+  <span style="font-size:11px;color:var(--muted-foreground);">
+    Project: <a href="/projects/{{.Instance.ProjectID}}" class="fw-medium" style="color:var(--foreground);">{{.Instance.ProjectName}}</a>
+    · Role: <strong style="color:var(--foreground);">{{formatRole .UserRole}}</strong>
+  </span>
+</div>
+
+<div class="v-page-header">
+  <div class="min-w-0">
+    <p class="v-eyebrow">{{.Instance.ProjectCode}} · {{if .Instance.CycleLabel}}{{.Instance.CycleLabel}}{{else}}Testing cycle{{end}}{{if .Instance.BuildVersion}} · {{.Instance.BuildVersion}}{{end}}{{if .Instance.Environment}} · {{.Instance.Environment}}{{end}}</p>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <h1 class="v-page-title">{{.Instance.Name}}</h1>
+      <span class="v-status-badge {{statusClass .Instance.Status}}"><span class="v-status-dot"></span>{{.Instance.Status}}</span>
+    </div>
+    {{if .Instance.Description}}<p class="v-page-desc">{{.Instance.Description}}</p>{{end}}
+  </div>
+
+  {{if .CanManage}}
+  <div class="d-flex flex-wrap flex-shrink-0 align-items-center gap-2">
+    {{if or (eq .Instance.Status "Not started") (eq .Instance.Status "Paused")}}
+    <form class="m-0" hx-post="/executions/{{.Instance.ID}}/transition" hx-target="#execution-detail-content" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <input type="hidden" name="action" value="start" />
+      <button type="submit" class="v-btn-outline-sm">Start</button>
+    </form>
+    {{end}}
+    {{if eq .Instance.Status "In progress"}}
+    <form class="m-0" hx-post="/executions/{{.Instance.ID}}/transition" hx-target="#execution-detail-content" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <input type="hidden" name="action" value="pause" />
+      <button type="submit" class="v-btn-outline-sm">Pause</button>
+    </form>
+    <form class="m-0" hx-post="/executions/{{.Instance.ID}}/transition" hx-target="#execution-detail-content" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <input type="hidden" name="action" value="complete" />
+      <button type="submit" class="v-btn-outline-sm">Complete</button>
+    </form>
+    {{end}}
+    {{if eq .Instance.Status "Completed"}}
+    <form class="m-0" hx-post="/executions/{{.Instance.ID}}/transition" hx-target="#execution-detail-content" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <input type="hidden" name="action" value="reopen" />
+      <button type="submit" class="v-btn-outline-sm">Reopen</button>
+    </form>
+    {{end}}
+    <button type="button" class="v-btn-outline-sm" data-bs-toggle="modal" data-bs-target="#editInstanceModal">
+      {{template "icon" "edit-3"}} Edit
+    </button>
+    <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#addCasesModal">
+      {{template "icon" "plus"}} Add test cases
+    </button>
+  </div>
+  {{end}}
+</div>
+
+{{if .Notice}}
+<div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>
+{{end}}
+{{if .Error}}
+<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+{{end}}
+
+<!-- Instance Dashboard -->
+<div class="v-grid-health mb-3" style="margin-top:0;">
+  <section class="v-panel p-3">
+    <div class="d-flex align-items-center justify-content-between mb-2">
+      <div>
+        <h2 class="v-panel-title">Execution progress</h2>
+        <p class="v-panel-subtitle">{{.Dashboard.TotalCases}} assigned test cases · Owner: {{.Instance.OwnerName}}{{if .Instance.TargetDate}} · Target: {{.Instance.TargetDate.Format "Jan 2, 2006"}}{{end}}</p>
+      </div>
+      <span class="fw-semibold" style="font-size:22px;letter-spacing:-0.03em;">{{.Dashboard.CompletionPct}}%</span>
+    </div>
+    <div class="v-progress-track mb-3"><div class="v-progress-fill" style="width:{{.Dashboard.CompletionPct}}%;"></div></div>
+    <div class="row g-2 text-center">
+      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold" style="font-size:15px;">{{.Dashboard.TotalCases}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Total</p></div></div>
+      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-pass" style="font-size:15px;">{{.Dashboard.Passed}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Passed</p></div></div>
+      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-fail" style="font-size:15px;">{{.Dashboard.Failed}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Failed</p></div></div>
+      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-blocked" style="font-size:15px;">{{.Dashboard.Blocked}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Blocked</p></div></div>
+      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-progress" style="font-size:15px;">{{.Dashboard.InProgress}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">In progress</p></div></div>
+      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold" style="font-size:15px;">{{.Dashboard.NotRun}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Not run</p></div></div>
+    </div>
+  </section>
+
+  <section class="v-panel p-3">
+    <h2 class="v-panel-title mb-2">Priority &amp; QA workloads</h2>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      {{range .Dashboard.ByPriority}}
+      <span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}: {{.Count}}</span>
+      {{end}}
+    </div>
+    <p class="mb-1 text-uppercase" style="font-size:10px;color:var(--muted-foreground);font-weight:600;">Assigned QA engineers</p>
+    <div class="v-divide-y">
+      {{range .Dashboard.Workloads}}
+      <div class="d-flex align-items-center justify-content-between py-2" style="font-size:11px;">
+        <div class="d-flex align-items-center gap-2">
+          <span class="v-avatar {{avatarClass .Tone}}" style="width:22px;height:22px;font-size:9px;">{{.Initials}}</span>
+          <span class="fw-medium">{{.FullName}}</span>
+        </div>
+        <span style="color:var(--muted-foreground);">{{.Completed}}/{{.Assigned}} done ({{.Passed}}P · {{.Failed}}F)</span>
+      </div>
+      {{else}}
+      <p class="mb-0 py-2" style="font-size:11px;color:var(--muted-foreground);">No test cases assigned to engineers yet.</p>
+      {{end}}
+    </div>
+  </section>
+</div>
+
+<!-- Assigned Test Cases Table -->
+<div class="v-table-wrap">
+  <div class="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
+    <span class="fw-semibold" style="font-size:12px;">Assigned test cases ({{len .Cases}})</span>
+    <span style="font-size:10px;color:var(--muted-foreground);">Versions are pinned when added</span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Test case</th>
+          <th>Priority</th>
+          <th>Pinned</th>
+          <th>Assignee</th>
+          <th>Latest status</th>
+          <th class="text-center">Runs</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Cases}}
+        {{$case := .}}
+        <tr>
+          <td>
+            <a href="/executions/{{$.Instance.ID}}/cases/{{.ID}}" class="d-block">
+              <span class="d-block fw-semibold">{{.Title}}</span>
+              <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.TestCaseCode}} · {{.CategoryName}}</span>
+            </a>
+          </td>
+          <td><span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span></td>
+          <td style="color:var(--muted-foreground);">v{{.VersionNumber}}</td>
+          <td>
+            {{if $.CanManage}}
+            <form class="m-0" hx-post="/executions/{{$.Instance.ID}}/cases/{{.ID}}/assign" hx-target="#execution-detail-content" hx-swap="innerHTML" hx-trigger="change">
+              <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
+              <select name="assignee_id" class="v-filter-select" style="height:28px;font-size:11px;" aria-label="Assign {{.TestCaseCode}}">
+                <option value="0">Unassigned</option>
+                {{range $.AllUsers}}
+                <option value="{{.ID}}" {{if eq .ID (deref $case.AssigneeID)}}selected{{end}}>{{.FullName}}</option>
+                {{end}}
+              </select>
+            </form>
+            {{else}}
+              {{if .AssigneeName}}{{.AssigneeName}}{{else}}<span style="color:var(--muted-foreground);">Unassigned</span>{{end}}
+            {{end}}
+          </td>
+          <td><span class="v-status-badge {{statusClass .LatestStatus}}"><span class="v-status-dot"></span>{{.LatestStatus}}</span></td>
+          <td class="text-center" style="font-variant-numeric:tabular-nums;">{{.ExecutionCount}}</td>
+          <td class="text-end">
+            <div class="d-inline-flex align-items-center gap-2">
+              <a href="/executions/{{$.Instance.ID}}/cases/{{.ID}}" class="v-btn-xs">Open / Run</a>
+              {{if and $.CanManage (eq .ExecutionCount 0)}}
+              <form class="m-0" hx-post="/executions/{{$.Instance.ID}}/cases/{{.ID}}/remove" hx-target="#execution-detail-content" hx-swap="innerHTML">
+                <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
+                <button type="submit" class="v-icon-btn" title="Remove before execution" aria-label="Remove {{.TestCaseCode}}">
+                  {{template "icon" "trash-2"}}
+                </button>
+              </form>
+              {{end}}
+            </div>
+          </td>
+        </tr>
+        {{else}}
+        <tr>
+          <td colspan="7" class="text-center py-5" style="color:var(--muted-foreground);">
+            No test cases assigned yet. {{if .CanManage}}Click "Add test cases" to select reusable cases from the library.{{end}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{{if .CanManage}}
+<!-- Add Test Cases Modal -->
+<div class="modal fade" id="addCasesModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold">Add test cases from library</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Selected test cases will be pinned at their current library version.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/executions/{{.Instance.ID}}/cases" hx-target="#execution-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div class="row g-2">
+            <div class="col-7">
+              <input type="search" name="q" placeholder="Search library by code, title, module..."
+                     class="form-control form-control-sm" style="height:34px;"
+                     hx-get="/executions/{{.Instance.ID}}/library-search"
+                     hx-target="#library-selector-list"
+                     hx-trigger="input changed delay:250ms" />
+            </div>
+            <div class="col-5">
+              <select name="assignee_id" class="form-select form-select-sm" style="height:34px;">
+                <option value="0">Assign later (unassigned)</option>
+                {{range .AllUsers}}
+                <option value="{{.ID}}">Assign to: {{.FullName}}</option>
+                {{end}}
+              </select>
+            </div>
+          </div>
+          <div id="library-selector-list" class="border rounded" style="max-height:300px;overflow-y:auto;">
+            {{template "library_selector_list" .}}
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Add selected cases</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Instance Modal -->
+<div class="modal fade" id="editInstanceModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-6 fw-semibold">Edit {{.Instance.Name}}</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/executions/{{.Instance.ID}}/update" hx-target="#execution-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Instance name</label>
+            <input name="name" required value="{{.Instance.Name}}" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Cycle label</label>
+              <input name="cycle_label" value="{{.Instance.CycleLabel}}" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Build version</label>
+              <input name="build_version" value="{{.Instance.BuildVersion}}" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Environment</label>
+              <input name="environment" value="{{.Instance.Environment}}" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Target date</label>
+              <input name="target_date" type="date" value="{{if .Instance.TargetDate}}{{.Instance.TargetDate.Format "2006-01-02"}}{{end}}" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Owner</label>
+            <select name="owner_id" class="form-select form-select-sm" style="height:36px;">
+              {{range .AllUsers}}
+              <option value="{{.ID}}" {{if eq .ID $.Instance.OwnerID}}selected{{end}}>{{.FullName}}</option>
+              {{end}}
+            </select>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <textarea name="description" rows="2" class="form-control form-control-sm">{{.Instance.Description}}</textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">Save changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "library_selector_list"}}
+<div class="v-divide-y">
+  {{range .LibraryOpts}}
+  <label class="d-flex align-items-center gap-2 px-3 py-2 v-hover-row" style="cursor:pointer;font-size:12px;">
+    <input type="checkbox" name="test_case_ids" value="{{.ID}}" {{if .AlreadyAdded}}disabled checked{{end}} />
+    <div class="min-w-0 flex-grow-1">
+      <span class="fw-semibold">{{.Code}}</span> · <span>{{.Title}}</span>
+      <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.CategoryName}} · v{{.VersionNumber}}{{if .AlreadyAdded}} · Already in instance{{end}}</span>
+    </div>
+    <span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span>
+  </label>
+  {{else}}
+  <p class="mb-0 p-3 text-center" style="font-size:12px;color:var(--muted-foreground);">No matching test cases in the library.</p>
+  {{end}}
+</div>
+{{end}}

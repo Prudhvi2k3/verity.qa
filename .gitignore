@@ -1,0 +1,14 @@
+# Local environment overrides
+.env
+.env.*
+!.env.example
+
+# Go build & test artifacts
+/bin/
+*.exe
+*.test
+*.out
+.DS_Store
+
+# Uploaded evidence files
+uploads/

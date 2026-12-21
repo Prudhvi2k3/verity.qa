@@ -1,0 +1,222 @@
+{{define "content"}}
+<div id="project-detail-content">
+  {{template "project_detail_content" .}}
+</div>
+{{end}}
+
+{{define "project_detail_content"}}
+<div class="mb-3 d-flex align-items-center justify-content-between">
+  <a href="/projects" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
+    {{template "icon" "arrow-left"}} All projects
+  </a>
+  <span style="font-size:11px;color:var(--muted-foreground);">Your role: <strong style="color:var(--foreground);">{{formatRole .UserRole}}</strong></span>
+</div>
+
+<div class="v-page-header">
+  <div class="min-w-0">
+    <p class="v-eyebrow">{{.Project.Code}} · Software project</p>
+    <h1 class="v-page-title">{{.Project.Name}}</h1>
+    <p class="v-page-desc">{{.Project.Description}}</p>
+  </div>
+  {{if .CanManage}}
+  <div class="d-flex flex-shrink-0 align-items-center gap-2">
+    <button type="button" class="v-btn-outline-sm" data-bs-toggle="modal" data-bs-target="#editProjectModal">
+      {{template "icon" "edit-3"}} Edit project
+    </button>
+    {{if ne .Project.Status "Archived"}}
+    <form class="m-0" hx-post="/projects/{{.Project.ID}}/archive" hx-target="#project-detail-content" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <button type="submit" class="v-btn-outline-sm">
+        {{template "icon" "archive"}} Archive
+      </button>
+    </form>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+
+{{if .Notice}}
+<div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>
+{{end}}
+{{if .Error}}
+<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+{{end}}
+
+<div class="v-grid-health" style="margin-top:0;">
+  <section class="v-panel">
+    <div class="d-flex align-items-start justify-content-between gap-3 p-3">
+      <div class="d-flex align-items-start gap-3">
+        <span class="v-workspace-badge" style="width:40px;height:40px;font-size:13px;">{{.Project.Initials}}</span>
+        <div>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <h2 class="mb-0 fw-semibold" style="font-size:14px;">{{.Project.Name}} workspace</h2>
+            <span class="v-status-badge {{statusClass .Project.Status}}"><span class="v-status-dot"></span>{{.Project.Status}}</span>
+          </div>
+          <p class="mt-1 mb-0" style="font-size:12px;color:var(--muted-foreground);">
+            Updated {{.Project.UpdatedAt.Format "Jan 2, 2006 15:04"}}
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="row g-0 border-top">
+      <div class="col-4 p-3 border-end">
+        <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Project code</p>
+        <p class="mt-1 mb-0 fw-semibold" style="font-size:12px;">{{.Project.Code}}</p>
+      </div>
+      <div class="col-4 p-3 border-end">
+        <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Testing instances</p>
+        <p class="mt-1 mb-0 fw-semibold" style="font-size:12px;">{{.Project.InstanceCount}}</p>
+      </div>
+      <div class="col-4 p-3">
+        <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">QA owner</p>
+        <p class="mt-1 mb-0 fw-semibold" style="font-size:12px;">{{.Project.OwnerName}}</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="v-panel">
+    <div class="v-panel-header">
+      <div>
+        <h2 class="v-panel-title">Project members</h2>
+        <p class="v-panel-subtitle">{{len .Members}} people have access</p>
+      </div>
+      {{if .CanManage}}
+      <button type="button" class="v-panel-action" data-bs-toggle="modal" data-bs-target="#addMemberModal">
+        + Add / update
+      </button>
+      {{end}}
+    </div>
+    <div class="v-divide-y">
+      {{range .Members}}
+      <div class="d-flex align-items-center gap-2 px-3 py-2">
+        <span class="v-avatar {{avatarClass .AvatarTone}}">{{.Initials}}</span>
+        <div class="min-w-0 flex-grow-1">
+          <p class="mb-0 text-truncate fw-medium" style="font-size:12px;">{{.FullName}}</p>
+          <p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">{{formatRole .ProjectRole}}</p>
+        </div>
+        {{if and $.CanManage (ne .UserID $.Project.OwnerID)}}
+        <form class="m-0" hx-post="/projects/{{$.Project.ID}}/members/{{.UserID}}/remove" hx-target="#project-detail-content" hx-swap="innerHTML">
+          <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
+          <button type="submit" class="v-icon-btn" title="Remove member" aria-label="Remove {{.FullName}}">
+            {{template "icon" "trash-2"}}
+          </button>
+        </form>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="p-3 text-center" style="font-size:12px;color:var(--muted-foreground);">No members assigned.</div>
+      {{end}}
+    </div>
+  </section>
+</div>
+
+<section class="v-panel mt-3">
+  <div class="v-panel-header">
+    <div>
+      <h2 class="v-panel-title">Recent project audit activity</h2>
+      <p class="v-panel-subtitle">Recorded changes for {{.Project.Name}}</p>
+    </div>
+  </div>
+  <div class="v-divide-y">
+    {{range .AuditLogs}}
+    <div class="d-flex align-items-center justify-content-between gap-3 px-3 py-2">
+      <div>
+        <p class="mb-0" style="font-size:12px;">
+          <span class="fw-medium">{{.ActorName}}</span>
+          <span style="color:var(--muted-foreground);">· {{.Summary}}</span>
+        </p>
+      </div>
+      <span style="font-size:10px;color:var(--muted-foreground);white-space:nowrap;">{{.CreatedAt.Format "Jan 2, 15:04"}}</span>
+    </div>
+    {{else}}
+    <div class="p-3 text-center" style="font-size:12px;color:var(--muted-foreground);">No audit activity recorded yet.</div>
+    {{end}}
+  </div>
+</section>
+
+{{if .CanManage}}
+<!-- Edit Project Modal -->
+<div class="modal fade" id="editProjectModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-6 fw-semibold">Edit {{.Project.Name}}</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/projects/{{.Project.ID}}/update" hx-target="#project-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project name</label>
+            <input name="name" required value="{{.Project.Name}}" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <input name="description" value="{{.Project.Description}}" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div class="row g-2">
+            <div class="col-7">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project owner</label>
+              <select name="owner_id" class="form-select form-select-sm" style="height:36px;">
+                {{range .AllUsers}}
+                <option value="{{.ID}}" {{if eq .ID $.Project.OwnerID}}selected{{end}}>{{.FullName}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-5">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Status</label>
+              <select name="status" class="form-select form-select-sm" style="height:36px;">
+                {{range .Statuses}}
+                <option value="{{.}}" {{if eq . $.Project.Status}}selected{{end}}>{{.}}</option>
+                {{end}}
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">Save changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Add / Update Member Modal -->
+<div class="modal fade" id="addMemberModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-6 fw-semibold">Assign project member</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/projects/{{.Project.ID}}/members" hx-target="#project-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">User</label>
+            <select name="user_id" class="form-select form-select-sm" style="height:36px;">
+              {{range .AllUsers}}
+              <option value="{{.ID}}">{{.FullName}} ({{.Email}})</option>
+              {{end}}
+            </select>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project role</label>
+            <select name="project_role" class="form-select form-select-sm" style="height:36px;">
+              {{range .ProjectRoles}}
+              <option value="{{.}}" {{if eq . "qa_engineer"}}selected{{end}}>{{formatRole .}}</option>
+              {{end}}
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">Save member</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}
