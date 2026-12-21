@@ -17,8 +17,9 @@ type NavItem struct {
 	Label      string
 	Href       string
 	Icon       string
-	BadgeCount int
-	AdminOnly  bool
+	BadgeCount  int
+	AdminOnly   bool
+	AdminOrLead bool
 }
 
 // Notification represents an item shown in the topbar notification popover.
@@ -63,13 +64,18 @@ func ShellDataForUser(pageTitle, breadcrumbTitle, activeNav string, user *auth.S
 		{Key: "traceability", Label: "Traceability", Href: "/traceability", Icon: "git-branch"},
 		{Key: "release", Label: "Release readiness", Href: "/releases", Icon: "gauge"},
 		{Key: "reports", Label: "Reports & exports", Href: "/reports", Icon: "file-bar-chart-2"},
+		{Key: "import", Label: "Bulk import", Href: "/import", Icon: "upload", AdminOrLead: true},
 		{Key: "users", Label: "Users & access", Href: "/users", Icon: "users", AdminOnly: true},
 	}
 
 	var visible []NavItem
 	isAdmin := user != nil && user.Role == "admin"
+	isLeadOrAdmin := user != nil && (user.Role == "admin" || user.Role == "qa_lead")
 	for _, item := range items {
 		if item.AdminOnly && !isAdmin {
+			continue
+		}
+		if item.AdminOrLead && !isLeadOrAdmin {
 			continue
 		}
 		visible = append(visible, item)
@@ -102,19 +108,19 @@ func ShellDataForUser(pageTitle, breadcrumbTitle, activeNav string, user *auth.S
 		CSRFToken:       csrfToken,
 		WorkspaceName:   "Quality operations",
 		WorkspaceBadge:  "QA",
-		BuildTag:        "TaskHub · v2.18.0-rc.3",
-		PulseProject:    "TaskHub 2.18",
-		PulseReadiness:  82,
+		BuildTag:        "Verity QA",
+		PulseProject:    "Release gates",
+		PulseReadiness:  0,
 		PulseHref:       "/releases",
 		Notifications: []Notification{
 			{
-				Title: "2 items need your attention",
-				Body:  "BUG-482 is critical. Release 2.18.0 is waiting on QA sign-off.",
+				Title: "Release readiness",
+				Body:  "Review live testing completion and open defect blockers before release.",
 				Href:  "/releases",
 				Label: "View release readiness",
 			},
 		},
-		NotificationText: "2 items need your attention",
+		NotificationText: "Release readiness",
 	}
 }
 

@@ -230,6 +230,35 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
 }
 
+// RestoreProject handles POST /projects/{id}/restore.
+func (h *Handler) RestoreProject(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	projectID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+
+	if _, err := h.repo.Restore(r.Context(), projectID, actor); err != nil {
+		if errors.Is(err, ErrForbidden) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, ErrProjectNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		h.renderDetail(w, r, actor, projectID, "", "Failed to restore project.")
+		return
+	}
+
+	if web.IsHTMX(r) {
+		h.renderDetail(w, r, actor, projectID, "Project restored to Active.", "")
+		return
+	}
+	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
+}
+
 // UpsertMember handles POST /projects/{id}/members.
 func (h *Handler) UpsertMember(w http.ResponseWriter, r *http.Request) {
 	actor, _ := auth.UserFromContext(r.Context())

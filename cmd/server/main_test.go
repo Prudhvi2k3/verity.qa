@@ -194,6 +194,18 @@ func (m *memProjectRepo) Archive(_ context.Context, projectID int64, actor *auth
 	m.items[0] = p
 	return p, nil
 }
+func (m *memProjectRepo) Restore(_ context.Context, projectID int64, actor *auth.SessionUser) (projects.Project, error) {
+	p, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return projects.Project{}, err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return projects.Project{}, projects.ErrForbidden
+	}
+	p.Status = "Active"
+	m.items[0] = p
+	return p, nil
+}
 
 func (m *memProjectRepo) UpsertMember(_ context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error {
 	_, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
@@ -1002,6 +1014,15 @@ func TestProjectPermissionsAndCRUD(t *testing.T) {
 	if pRepo.items[0].Status != "Archived" {
 		t.Fatalf("expected project status 'Archived', got %q", pRepo.items[0].Status)
 	}
+
+	// Admin can restore archived project back to Active.
+	reqRestOK := httptest.NewRequest(http.MethodPost, "/projects/1/restore", strings.NewReader(archAdminForm.Encode()))
+	reqRestOK.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqRestOK.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	router.ServeHTTP(httptest.NewRecorder(), reqRestOK)
+	if pRepo.items[0].Status != "Active" {
+		t.Fatalf("expected restored project status 'Active', got %q", pRepo.items[0].Status)
+	}
 }
 
 func TestLibraryCRUDVersioningAndPermissions(t *testing.T) {
@@ -1427,8 +1448,17 @@ func TestExcelImportPermissionsAndValidation(t *testing.T) {
 	reqAdmin.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
 	recAdmin := httptest.NewRecorder()
 	router.ServeHTTP(recAdmin, reqAdmin)
-	if recAdmin.Code != http.StatusOK || !strings.Contains(recAdmin.Body.String(), "Import QA workbook") {
+	if recAdmin.Code != http.StatusOK || !strings.Contains(recAdmin.Body.String(), "Bulk import") {
 		t.Fatalf("expected 200 on /import, got %d", recAdmin.Code)
+	}
+
+	// Sample CSV download works.
+	reqSample := httptest.NewRequest(http.MethodGet, "/import/sample/test-cases.csv", nil)
+	reqSample.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recSample := httptest.NewRecorder()
+	router.ServeHTTP(recSample, reqSample)
+	if recSample.Code != http.StatusOK || !strings.Contains(recSample.Body.String(), "TC-3001") {
+		t.Fatalf("expected 200 sample CSV, got %d", recSample.Code)
 	}
 
 	// Uploading a non-.xlsx file is rejected with 422.

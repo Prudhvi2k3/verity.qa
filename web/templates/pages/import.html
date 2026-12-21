@@ -1,15 +1,17 @@
 {{define "content"}}
-<div class="mb-3">
-  <a href="/library" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
-    {{template "icon" "arrow-left"}} Back to Test case library
-  </a>
-</div>
-
 <div class="v-page-header">
   <div class="min-w-0">
-    <p class="v-eyebrow">Excel integration</p>
-    <h1 class="v-page-title">Import QA workbook</h1>
-    <p class="v-page-desc">Upload a 12-sheet QA workbook (.xlsx). All sheets and rows are validated before any database writes occur.</p>
+    <p class="v-eyebrow">Data onboarding</p>
+    <h1 class="v-page-title">Bulk import</h1>
+    <p class="v-page-desc">Import your existing 12-sheet QA workbooks or bulk-load test cases and projects from CSV / Excel.</p>
+  </div>
+  <div class="d-flex flex-wrap flex-shrink-0 align-items-center gap-2">
+    <a href="/import/sample/users.csv" class="v-btn-outline-sm">Users (.csv)</a>
+    <a href="/import/sample/projects.csv" class="v-btn-outline-sm">Projects (.csv)</a>
+    <a href="/import/sample/members.csv" class="v-btn-outline-sm">Members (.csv)</a>
+    <a href="/import/sample/test-cases.csv" class="v-btn-outline-sm">Test Cases (.csv)</a>
+    <a href="/import/sample/executions.csv" class="v-btn-outline-sm">Executions (.csv)</a>
+    <a href="/import/sample/defects.csv" class="v-btn-outline-sm">Defects (.csv)</a>
   </div>
 </div>
 
@@ -20,11 +22,24 @@
 {{if .Summary}}
 <div role="status" class="v-notice-pass mb-3">
   <span>
-    Import completed:
+    12-sheet workbook import completed:
     <strong>{{.Summary.TestCasesCreated}}</strong> test cases created ({{.Summary.TestCasesSkipped}} skipped),
+    <strong>{{.Summary.InstancesCreated}}</strong> testing instances created,
+    <strong>{{.Summary.ExecutionsCreated}}</strong> executions recorded,
+    <strong>{{.Summary.EvidenceCreated}}</strong> evidence links,
     <strong>{{.Summary.RequirementsCreated}}</strong> requirements created ({{.Summary.RequirementsSkipped}} skipped),
     <strong>{{.Summary.DefectsCreated}}</strong> defects created ({{.Summary.DefectsSkipped}} skipped).
     {{if gt .Summary.SampleRowsIgnored 0}}({{.Summary.SampleRowsIgnored}} sample/illustrative rows ignored.){{end}}
+  </span>
+</div>
+{{end}}
+
+{{if .BulkSummary}}
+<div role="status" class="v-notice-pass mb-3">
+  <span>
+    Bulk {{.BulkSummary.Target}} import completed:
+    <strong>{{.BulkSummary.Created}}</strong> created,
+    <strong>{{.BulkSummary.Skipped}}</strong> skipped (duplicate codes).
   </span>
 </div>
 {{end}}
@@ -59,28 +74,60 @@
 </div>
 {{end}}
 
-<section class="v-panel p-4" style="max-width:620px;">
-  <h2 class="v-panel-title mb-2">Upload .xlsx workbook</h2>
-  <p class="mb-3" style="font-size:12px;color:var(--muted-foreground);">
-    The workbook must contain all 12 standard sheets (<code>01 Overview &amp; Instructions</code> through <code>Lists</code>). Duplicate codes are safely skipped.
-  </p>
-  <form method="post" action="/import" enctype="multipart/form-data" class="d-flex flex-column gap-3">
-    <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
-    <div>
-      <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Target project (for requirements &amp; defects)</label>
-      <select name="project_id" required class="form-select form-select-sm" style="height:36px;">
-        {{range .Projects}}
-        <option value="{{.ID}}" {{if eq $.SelectedProjID .ID}}selected{{end}}>{{.Code}} · {{.Name}}</option>
-        {{end}}
-      </select>
-    </div>
-    <div>
-      <label class="form-label mb-1" style="font-size:12px;font-weight:500;">QA Workbook (.xlsx, max 15 MB)</label>
-      <input name="workbook" type="file" accept=".xlsx" required class="form-control form-control-sm" />
-    </div>
-    <div>
-      <button type="submit" class="v-btn-primary-sm" style="height:36px;">Validate &amp; import workbook</button>
-    </div>
-  </form>
-</section>
+<div class="v-grid-health" style="margin-top:0;">
+  <!-- 12-Sheet QA Workbook Importer -->
+  <section class="v-panel p-4">
+    <h2 class="v-panel-title mb-2">1. Import 12-sheet QA workbook (.xlsx)</h2>
+    <p class="mb-3" style="font-size:12px;color:var(--muted-foreground);">
+      Upload an existing 12-sheet workbook (such as <code>ctOP_testing_workbook.xlsx</code>). Validates all 12 sheets before importing test cases, requirements, and defects.
+    </p>
+    <form method="post" action="/import" enctype="multipart/form-data" class="d-flex flex-column gap-3">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <div>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Target project (for requirements &amp; defects)</label>
+        <select name="project_id" required class="form-select form-select-sm" style="height:36px;">
+          {{range .Projects}}
+          <option value="{{.ID}}" {{if eq $.SelectedProjID .ID}}selected{{end}}>{{.Code}} · {{.Name}}</option>
+          {{end}}
+        </select>
+      </div>
+      <div>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">QA Workbook (.xlsx, max 15 MB)</label>
+        <input name="workbook" type="file" accept=".xlsx" required class="form-control form-control-sm" />
+      </div>
+      <div>
+        <button type="submit" class="v-btn-primary-sm" style="height:36px;">Validate &amp; import workbook</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Quick Bulk CSV / Simple XLSX Importer -->
+  <section class="v-panel p-4">
+    <h2 class="v-panel-title mb-2">2. Quick bulk import (.csv or single-sheet .xlsx)</h2>
+    <p class="mb-3" style="font-size:12px;color:var(--muted-foreground);">
+      Ideal when starting fresh or migrating local spreadsheets. Download a sample CSV above, fill in rows, and upload.
+    </p>
+    <form method="post" action="/import/bulk" enctype="multipart/form-data" class="d-flex flex-column gap-3">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <div>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Import target</label>
+        <select name="target" class="form-select form-select-sm" style="height:36px;">
+          <option value="users">Users (full_name, email, role, initial_password, avatar_tone)</option>
+          <option value="projects">Projects (code, name, description, owner_email, status)</option>
+          <option value="members">Project members (project_code, user_email, project_role)</option>
+          <option value="test_cases">Test cases (code, title, category, module, priority, status, preconditions, inputs, steps, expected_result)</option>
+          <option value="executions">Testing instances &amp; executions (project_code, instance_name, build, env, test_case_code, assignee, executed_by, status, actual, notes)</option>
+          <option value="defects">Defects (code, project_code, test_case_code, title, description, severity, priority, status, assignee_email, expected, actual)</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">CSV or Excel file (.csv, .xlsx)</label>
+        <input name="bulk_file" type="file" accept=".csv,.xlsx" required class="form-control form-control-sm" />
+      </div>
+      <div>
+        <button type="submit" class="v-btn-primary-sm" style="height:36px;">Bulk import records</button>
+      </div>
+    </form>
+  </section>
+</div>
 {{end}}

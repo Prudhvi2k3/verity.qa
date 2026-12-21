@@ -663,8 +663,13 @@ a {
 .v-grid-bottom {
   margin-top: 16px;
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
   gap: 16px;
+}
+
+.v-grid-health > *,
+.v-grid-bottom > * {
+  min-width: 0;
 }
 
 /* Execution Health Stacked Bars */
@@ -1034,4 +1039,35 @@ a {
 .v-sev-low {
   background-color: var(--muted);
   color: var(--muted-foreground);
+}
+
+/* Guided Web Tour Spotlight & Anchored Tooltip (Joyride-style) */
+.v-tour-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1040;
+  pointer-events: auto;
+  background: transparent;
+}
+
+.v-tour-spotlight {
+  position: fixed;
+  z-index: 1045;
+  border-radius: 8px;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.56), 0 0 0 2px var(--status-progress);
+  pointer-events: none;
+  transition: top 220ms ease, left 220ms ease, width 220ms ease, height 220ms ease;
+}
+
+.v-tour-card {
+  position: fixed;
+  z-index: 1050;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  padding: 16px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+  transition: top 220ms ease, left 220ms ease;
 }

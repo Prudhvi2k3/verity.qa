@@ -94,6 +94,7 @@ type Repository interface {
 	Create(ctx context.Context, input CreateInput, actor *auth.SessionUser) (Project, error)
 	Update(ctx context.Context, projectID int64, input UpdateInput, actor *auth.SessionUser) (Project, error)
 	Archive(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error)
+	Restore(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error)
 	UpsertMember(ctx context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error
 	RemoveMember(ctx context.Context, projectID, userID int64, actor *auth.SessionUser) error
 }
@@ -475,6 +476,48 @@ func (s *Store) Archive(ctx context.Context, projectID int64, actor *auth.Sessio
 
 	if err := tx.Commit(ctx); err != nil {
 		return Project{}, fmt.Errorf("committing project archive: %w", err)
+	}
+	return p, nil
+}
+
+// Restore reactivates an archived project by setting status to Active and clearing archived_at.
+func (s *Store) Restore(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error) {
+	if _, err := s.checkManagePermission(ctx, projectID, actor); err != nil {
+		return Project{}, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Project{}, fmt.Errorf("starting transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	const sql = `
+		UPDATE projects
+		SET status = 'Active', archived_at = NULL, updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, code, name, description, owner_id, status, initials, avatar_tone, archived_at, created_at, updated_at
+	`
+	var p Project
+	err = tx.QueryRow(ctx, sql, projectID).
+		Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.Initials, &p.AvatarTone, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Project{}, ErrProjectNotFound
+		}
+		return Project{}, fmt.Errorf("restoring project %d: %w", projectID, err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+		 VALUES ($1, $2, 'project', $2, 'restored', $3)`,
+		actor.ID, projectID, fmt.Sprintf("Restored project %s to Active", p.Name),
+	); err != nil {
+		return Project{}, fmt.Errorf("recording project restore audit log: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, fmt.Errorf("committing project restore: %w", err)
 	}
 	return p, nil
 }

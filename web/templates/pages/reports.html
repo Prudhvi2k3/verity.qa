@@ -2,8 +2,15 @@
 <div class="v-page-header">
   <div class="min-w-0">
     <p class="v-eyebrow">Analytics</p>
-    <h1 class="v-page-title">Reports &amp; analytics</h1>
-    <p class="v-page-desc">Live PostgreSQL-backed testing summaries, defect metrics, and QA workload.</p>
+    <h1 class="v-page-title">Reports &amp; exports</h1>
+    <p class="v-page-desc">Live PostgreSQL-backed testing summaries, defect metrics, and Excel exports.</p>
+  </div>
+  <div class="d-flex flex-wrap flex-shrink-0 align-items-center gap-2">
+    <a href="/library/export" class="v-btn-outline-sm">Export Test Library (.xlsx)</a>
+    <a href="/defects/export?project={{.Filter.ProjectID}}&instance={{.Filter.InstanceID}}" class="v-btn-outline-sm">Export Defects (.xlsx)</a>
+    {{if gt .Filter.InstanceID 0}}
+    <a href="/executions/{{.Filter.InstanceID}}/export" class="v-btn-primary-sm">Export Instance (.xlsx)</a>
+    {{end}}
   </div>
 </div>
 

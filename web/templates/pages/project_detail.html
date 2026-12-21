@@ -30,6 +30,13 @@
         {{template "icon" "archive"}} Archive
       </button>
     </form>
+    {{else}}
+    <form class="m-0" hx-post="/projects/{{.Project.ID}}/restore" hx-target="#project-detail-content" hx-swap="innerHTML">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <button type="submit" class="v-btn-primary-sm">
+        Restore to Active
+      </button>
+    </form>
     {{end}}
   </div>
   {{end}}

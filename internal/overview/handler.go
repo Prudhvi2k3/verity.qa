@@ -89,7 +89,7 @@ func (h *Handler) ShowOverview(w http.ResponseWriter, r *http.Request) {
 					Month:       "—",
 					Day:         "—",
 					Project:     "No upcoming cycles",
-					Version:     "Set a target date on a testing instance",
+					Version:     "No target date set",
 					Owner:       "—",
 					Environment: "QA",
 					Status:      "Not started",

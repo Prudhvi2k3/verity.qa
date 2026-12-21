@@ -2,6 +2,7 @@ package excel
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,4 +174,36 @@ func TestValidateWorkbook_InvalidWorkbooks(t *testing.T) {
 	if len(errs) == 0 {
 		t.Fatal("expected validation error for invalid defect severity")
 	}
+}
+
+func TestReadTabularRows_CSV(t *testing.T) {
+	csvData := "code,title,category,module,priority,status,preconditions,inputs,steps,expected_result\nTC-3001,Login,Account security,Auth,Critical,Approved,User exists,valid@test,1. Open;2. Submit,Logged in\n"
+	rows, err := ReadTabularRows("test-cases.csv", strings.NewReader(csvData))
+	if err != nil {
+		t.Fatalf("ReadTabularRows failed: %v", err)
+	}
+	if len(rows) != 2 || rows[1][0] != "TC-3001" {
+		t.Fatalf("unexpected CSV rows: %+v", rows)
+	}
+}
+
+func TestValidateWorkbook_ctOP(t *testing.T) {
+	ctopPath := filepath.Clean(filepath.Join("..", "..", "..", "ctOP_testing_workbook.xlsx"))
+	f, err := excelize.OpenFile(ctopPath)
+	if err != nil {
+		t.Skipf("ctOP_testing_workbook.xlsx not present: %v", err)
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	parsed, errs := ValidateWorkbook(f)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected validation errors on ctOP_testing_workbook.xlsx (first 5): %+v", errs[:min(5, len(errs))])
+	}
+	if len(parsed.TestCases) == 0 || len(parsed.Executions) == 0 || len(parsed.Defects) == 0 {
+		t.Fatalf("expected non-empty parsed counts from ctOP, got tc=%d exec=%d def=%d",
+			len(parsed.TestCases), len(parsed.Executions), len(parsed.Defects))
+	}
+	t.Logf("ctOP parsed: test_cases=%d executions=%d evidence=%d defects=%d requirements=%d sample_ignored=%d",
+		len(parsed.TestCases), len(parsed.Executions), len(parsed.Evidence), len(parsed.Defects), len(parsed.Requirements), parsed.SampleRowsFound)
 }

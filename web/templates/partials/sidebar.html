@@ -11,11 +11,10 @@
   </div>
 
   <div class="v-sidebar-section">
-    <button type="button" class="v-workspace-btn" aria-label="Workspace selector">
+    <a href="/" class="v-workspace-btn" aria-label="Quality operations workspace">
       <span class="v-workspace-badge">{{.WorkspaceBadge}}</span>
       <span class="v-workspace-label v-hide-collapsed v-hide-mobile">{{.WorkspaceName}}</span>
-      <span class="v-hide-collapsed v-hide-mobile" style="color:var(--muted-foreground)">{{template "icon" "chevron-down"}}</span>
-    </button>
+    </a>
   </div>
 
   <div class="v-nav-group">
@@ -39,11 +38,11 @@
   <div class="v-sidebar-footer">
     <div class="v-pulse-card v-hide-collapsed v-hide-mobile">
       <div class="d-flex align-items-center justify-content-between mb-1">
-        <span class="v-pulse-title">Release pulse</span>
+        <span class="v-pulse-title">Release readiness</span>
         <span class="v-tone-progress">{{template "icon" "activity"}}</span>
       </div>
-      <p class="v-pulse-copy">{{.PulseProject}} is at <strong>{{.PulseReadiness}}% readiness</strong>.</p>
-      <a href="{{.PulseHref}}" class="v-pulse-link">Review assessment {{template "icon" "chevron-right"}}</a>
+      <p class="v-pulse-copy">Check live test completion and defect blockers across projects.</p>
+      <a href="{{.PulseHref}}" class="v-pulse-link">Review assessments {{template "icon" "chevron-right"}}</a>
     </div>
 
     <div class="v-profile-row">

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,9 +25,37 @@ type ValidationError struct {
 	Message string
 }
 
+// ParsedExecution represents a row from Sheet 06 Test Execution History.
+type ParsedExecution struct {
+	ExecCode     string
+	TestCaseCode string
+	BuildVersion string
+	Environment  string
+	ExecutedAt   time.Time
+	ExecutedBy   string
+	ActualResult string
+	Status       string
+	Notes        string
+}
+
+// ParsedEvidence represents a row from Sheet 07 Evidence & Log Register.
+type ParsedEvidence struct {
+	Code         string
+	TestCaseCode string
+	ExecCode     string
+	FileName     string
+	FileFormat   string
+	StorageKey   string
+}
+
 // ParsedWorkbook holds validated records extracted from the 12-sheet workbook.
 type ParsedWorkbook struct {
+	ProjectName     string
+	ReleaseVersion  string
+	BuildUnderTest  string
 	TestCases       []ExportTestCase
+	Executions      []ParsedExecution
+	Evidence        []ParsedEvidence
 	Defects         []ExportDefect
 	Requirements    []ExportRequirement
 	SampleRowsFound int
@@ -36,6 +65,9 @@ type ParsedWorkbook struct {
 type ImportSummary struct {
 	TestCasesCreated    int
 	TestCasesSkipped    int
+	InstancesCreated    int
+	ExecutionsCreated   int
+	EvidenceCreated     int
 	RequirementsCreated int
 	RequirementsSkipped int
 	DefectsCreated      int
@@ -74,6 +106,11 @@ func ValidateWorkbook(f *excelize.File) (ParsedWorkbook, []ValidationError) {
 	if len(errs) > 0 {
 		return parsed, errs
 	}
+
+	// Read Sheet 01 Overview metadata.
+	parsed.ProjectName, _ = f.GetCellValue("01 Overview & Instructions", "C6")
+	parsed.ReleaseVersion, _ = f.GetCellValue("01 Overview & Instructions", "C7")
+	parsed.BuildUnderTest, _ = f.GetCellValue("01 Overview & Instructions", "C8")
 
 	// Validate key header columns on row 5.
 	for sheet, prefix := range expectedHeaders {
@@ -181,6 +218,80 @@ func ValidateWorkbook(f *excelize.File) (ParsedWorkbook, []ValidationError) {
 		}
 	}
 
+	// Parse Sheet 06 Test Execution History.
+	if exRows, err := f.GetRows("06 Test Execution History"); err == nil {
+		for i := 5; i < len(exRows); i++ {
+			row := exRows[i]
+			if isRowEmpty(row) {
+				continue
+			}
+			if isSampleRow(row, 18) {
+				parsed.SampleRowsFound++
+				continue
+			}
+			rowNum := i + 1
+			execCode := strings.TrimSpace(safeIdx(row, 0))
+			tcCode := strings.TrimSpace(safeIdx(row, 1))
+			if execCode == "" || tcCode == "" {
+				continue // Skip trailing empty/formula-only rows without execution ID & test case ID.
+			}
+			buildVer := strings.TrimSpace(safeIdx(row, 3))
+			if buildVer == "" {
+				buildVer = strings.TrimSpace(parsed.BuildUnderTest)
+			}
+			env := strings.TrimSpace(safeIdx(row, 4))
+			if env == "" {
+				env = "Staging"
+			}
+			execAt := parseExcelDateTime(safeIdx(row, 5))
+			status := MapExcelExecStatusToDB(safeIdx(row, 10))
+			if status == "" {
+				errs = append(errs, ValidationError{Sheet: "06 Test Execution History", Row: rowNum, Column: "K", Message: fmt.Sprintf("Invalid Execution Status %q", safeIdx(row, 10))})
+			}
+
+			parsed.Executions = append(parsed.Executions, ParsedExecution{
+				ExecCode:     execCode,
+				TestCaseCode: tcCode,
+				BuildVersion: buildVer,
+				Environment:  env,
+				ExecutedAt:   execAt,
+				ExecutedBy:   strings.TrimSpace(safeIdx(row, 6)),
+				ActualResult: strings.TrimSpace(safeIdx(row, 9)),
+				Status:       status,
+				Notes:        strings.TrimSpace(safeIdx(row, 12)),
+			})
+		}
+	}
+
+	// Parse Sheet 07 Evidence & Log Register.
+	if evRows, err := f.GetRows("07 Evidence & Log Register"); err == nil {
+		for i := 5; i < len(evRows); i++ {
+			row := evRows[i]
+			if isRowEmpty(row) {
+				continue
+			}
+			if isSampleRow(row, 16) {
+				parsed.SampleRowsFound++
+				continue
+			}
+			code := strings.TrimSpace(safeIdx(row, 0))
+			tcCode := strings.TrimSpace(safeIdx(row, 2))
+			execCode := strings.TrimSpace(safeIdx(row, 3))
+			fileName := strings.TrimSpace(safeIdx(row, 5))
+			if code == "" || fileName == "" {
+				continue
+			}
+			parsed.Evidence = append(parsed.Evidence, ParsedEvidence{
+				Code:         code,
+				TestCaseCode: tcCode,
+				ExecCode:     execCode,
+				FileName:     fileName,
+				FileFormat:   strings.TrimSpace(safeIdx(row, 6)),
+				StorageKey:   strings.TrimSpace(safeIdx(row, 8)),
+			})
+		}
+	}
+
 	// Parse Sheet 09 Defect Register.
 	if defRows, err := f.GetRows("09 Defect Register"); err == nil {
 		for i := 5; i < len(defRows); i++ {
@@ -209,6 +320,7 @@ func ValidateWorkbook(f *excelize.File) (ParsedWorkbook, []ValidationError) {
 			parsed.Defects = append(parsed.Defects, ExportDefect{
 				Code:         code,
 				TestCaseCode: strings.TrimSpace(safeIdx(row, 2)),
+				ExecCode:     strings.TrimSpace(safeIdx(row, 4)),
 				Title:        title,
 				Description:  strings.TrimSpace(safeIdx(row, 6)),
 				Steps:        strings.TrimSpace(safeIdx(row, 7)),
@@ -254,7 +366,8 @@ func ValidateWorkbook(f *excelize.File) (ParsedWorkbook, []ValidationError) {
 	return parsed, errs
 }
 
-// ImportWorkbook validates and imports non-duplicate records into PostgreSQL inside a single transaction.
+// ImportWorkbook validates and imports test cases, testing instances, executions,
+// evidence metadata, requirements, and defects into PostgreSQL inside a single transaction.
 func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, projectID int64, actor *auth.SessionUser) (ImportSummary, []ValidationError, error) {
 	parsed, errs := ValidateWorkbook(f)
 	if len(errs) > 0 {
@@ -269,13 +382,20 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 
 	summary := ImportSummary{SampleRowsIgnored: parsed.SampleRowsFound}
 	tcIDByCode := make(map[string]int64)
+	tcVerByCode := make(map[string]int64)
 
 	// 1. Import Test Cases (skip duplicates by code).
 	for _, tc := range parsed.TestCases {
-		var existingID int64
-		err := tx.QueryRow(ctx, `SELECT id FROM test_cases WHERE code = $1`, tc.Code).Scan(&existingID)
+		var existingID, existingVerID int64
+		err := tx.QueryRow(ctx, `
+			SELECT tc.id, v.id
+			FROM test_cases tc
+			JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+			WHERE tc.code = $1
+		`, tc.Code).Scan(&existingID, &existingVerID)
 		if err == nil {
 			tcIDByCode[tc.Code] = existingID
+			tcVerByCode[tc.Code] = existingVerID
 			summary.TestCasesSkipped++
 			continue
 		}
@@ -304,18 +424,114 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 
 		stepsSlice := splitLines(tc.Steps)
 		stepsJSON, _ := json.Marshal(stepsSlice)
-		if _, err := tx.Exec(ctx, `
+		var verID int64
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO test_case_versions (test_case_id, version_number, title, description, preconditions, test_inputs, steps, expected_result, created_by)
 			VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8)
-		`, tcID, tc.Title, tc.Description, tc.Preconditions, tc.Inputs, stepsJSON, tc.ExpectedResult, actor.ID); err != nil {
+			RETURNING id
+		`, tcID, tc.Title, tc.Description, tc.Preconditions, tc.Inputs, stepsJSON, tc.ExpectedResult, actor.ID).Scan(&verID); err != nil {
 			return ImportSummary{}, nil, err
 		}
 
 		tcIDByCode[tc.Code] = tcID
+		tcVerByCode[tc.Code] = verID
 		summary.TestCasesCreated++
 	}
 
-	// 2. Import Requirements & Traceability links (skip duplicate requirement codes in project).
+	// 2. Import Testing Instances & Execution History from Sheet 06.
+	instByKey := make(map[string]int64)
+	execIDByCode := make(map[string]int64)
+	for _, ex := range parsed.Executions {
+		tcID, okTC := tcIDByCode[ex.TestCaseCode]
+		verID := tcVerByCode[ex.TestCaseCode]
+		if !okTC {
+			if err := tx.QueryRow(ctx, `
+				SELECT tc.id, v.id
+				FROM test_cases tc
+				JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+				WHERE tc.code = $1
+			`, ex.TestCaseCode).Scan(&tcID, &verID); err != nil {
+				continue
+			}
+			tcIDByCode[ex.TestCaseCode] = tcID
+			tcVerByCode[ex.TestCaseCode] = verID
+		}
+
+		build := ex.BuildVersion
+		if build == "" {
+			build = "1.0.0"
+		}
+		instName := fmt.Sprintf("Workbook · %s (%s)", build, ex.Environment)
+		if parsed.ReleaseVersion != "" {
+			instName = fmt.Sprintf("%s · %s (%s)", strings.TrimSpace(parsed.ReleaseVersion), build, ex.Environment)
+		}
+		instKey := instName
+		instID, okInst := instByKey[instKey]
+		if !okInst {
+			err := tx.QueryRow(ctx, `SELECT id FROM testing_instances WHERE project_id = $1 AND name = $2`, projectID, instName).Scan(&instID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				if err := tx.QueryRow(ctx, `
+					INSERT INTO testing_instances (project_id, name, build_version, environment, cycle_label, owner_id, status, started_at)
+					VALUES ($1, $2, $3, $4, 'Imported Cycle', $5, 'In progress', NOW())
+					RETURNING id
+				`, projectID, instName, build, ex.Environment, actor.ID).Scan(&instID); err != nil {
+					return ImportSummary{}, nil, err
+				}
+				summary.InstancesCreated++
+			} else if err != nil {
+				return ImportSummary{}, nil, err
+			}
+			instByKey[instKey] = instID
+		}
+
+		var ticID int64
+		err := tx.QueryRow(ctx, `SELECT id FROM test_instance_cases WHERE testing_instance_id = $1 AND test_case_id = $2`, instID, tcID).Scan(&ticID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO test_instance_cases (testing_instance_id, test_case_id, test_case_version_id, assignee_id)
+				VALUES ($1, $2, $3, $4)
+				RETURNING id
+			`, instID, tcID, verID, actor.ID).Scan(&ticID); err != nil {
+				return ImportSummary{}, nil, err
+			}
+		} else if err != nil {
+			return ImportSummary{}, nil, err
+		}
+
+		notes := ex.ExecCode
+		if ex.Notes != "" {
+			notes = ex.ExecCode + " · " + ex.Notes
+		}
+		var execID int64
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO test_executions (test_instance_case_id, test_case_version_id, executed_by, status, actual_result, notes, executed_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			RETURNING id
+		`, ticID, verID, actor.ID, ex.Status, ex.ActualResult, notes, ex.ExecutedAt).Scan(&execID); err != nil {
+			return ImportSummary{}, nil, err
+		}
+		execIDByCode[ex.ExecCode] = execID
+		summary.ExecutionsCreated++
+	}
+
+	// 3. Import Evidence metadata from Sheet 07 (linked to imported executions).
+	for _, ev := range parsed.Evidence {
+		execID, ok := execIDByCode[ev.ExecCode]
+		if !ok {
+			continue
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO evidence_attachments (code, test_execution_id, file_name, content_type, file_size_bytes, storage_key, uploaded_by)
+			VALUES ($1, $2, $3, $4, 0, $5, $6)
+			ON CONFLICT (code) DO NOTHING
+		`, ev.Code, execID, ev.FileName, ev.FileFormat, ev.StorageKey, actor.ID)
+		if err != nil {
+			return ImportSummary{}, nil, err
+		}
+		summary.EvidenceCreated += int(tag.RowsAffected())
+	}
+
+	// 4. Import Requirements & Traceability links (skip duplicate requirement codes in project).
 	for _, req := range parsed.Requirements {
 		var reqID int64
 		err := tx.QueryRow(ctx, `SELECT id FROM requirements WHERE project_id = $1 AND code = $2`, projectID, req.Code).Scan(&reqID)
@@ -345,7 +561,7 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 		}
 	}
 
-	// 3. Import Defects (skip duplicates by code).
+	// 5. Import Defects (skip duplicates by code; link to test case & execution if present).
 	for _, d := range parsed.Defects {
 		var existingID int64
 		err := tx.QueryRow(ctx, `SELECT id FROM defects WHERE code = $1`, d.Code).Scan(&existingID)
@@ -357,17 +573,20 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 			return ImportSummary{}, nil, err
 		}
 
-		var tcPtr *int64
+		var tcPtr, execPtr *int64
 		if id, ok := tcIDByCode[d.TestCaseCode]; ok {
 			tcPtr = &id
+		}
+		if eid, ok := execIDByCode[d.ExecCode]; ok {
+			execPtr = &eid
 		}
 		stepsJSON, _ := json.Marshal(splitLines(d.Steps))
 
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO defects (code, project_id, test_case_id, title, description, expected_behavior, actual_behavior,
+			INSERT INTO defects (code, project_id, test_execution_id, test_case_id, title, description, expected_behavior, actual_behavior,
 			                     reproduction_steps, severity, priority, status, reported_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		`, d.Code, projectID, tcPtr, d.Title, d.Description, d.Expected, d.Actual, stepsJSON, d.Severity, d.Priority, d.Status, actor.ID); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		`, d.Code, projectID, execPtr, tcPtr, d.Title, d.Description, d.Expected, d.Actual, stepsJSON, d.Severity, d.Priority, d.Status, actor.ID); err != nil {
 			return ImportSummary{}, nil, err
 		}
 		summary.DefectsCreated++
@@ -377,8 +596,8 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
 		 VALUES ($1, $2, 'workbook', $2, 'imported', $3)`,
 		actor.ID, projectID,
-		fmt.Sprintf("Imported workbook: %d test cases, %d requirements, %d defects",
-			summary.TestCasesCreated, summary.RequirementsCreated, summary.DefectsCreated),
+		fmt.Sprintf("Imported workbook: %d test cases, %d instances, %d executions, %d defects, %d requirements",
+			summary.TestCasesCreated, summary.InstancesCreated, summary.ExecutionsCreated, summary.DefectsCreated, summary.RequirementsCreated),
 	); err != nil {
 		return ImportSummary{}, nil, err
 	}
@@ -387,6 +606,16 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 		return ImportSummary{}, nil, err
 	}
 	return summary, nil, nil
+}
+
+func parseExcelDateTime(raw string) time.Time {
+	s := strings.TrimSpace(raw)
+	for _, layout := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+	return time.Now().UTC()
 }
 
 func safeIdx(row []string, idx int) string {

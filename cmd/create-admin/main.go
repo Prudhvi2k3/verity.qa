@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"verity-qa/internal/db"
+	"verity-qa/internal/seed"
 	"verity-qa/internal/users"
 )
 
@@ -95,4 +96,7 @@ func main() {
 	}
 
 	fmt.Printf("Created administrator: id=%d email=%s role=%s\n", created.ID, created.Email, created.Role)
+	if err := seed.EnsureStarterWorkspace(ctx, pool); err != nil {
+		log.Printf("warning: seeding starter workspace: %v", err)
+	}
 }

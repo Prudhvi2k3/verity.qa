@@ -24,6 +24,7 @@ import (
 	"verity-qa/internal/projects"
 	"verity-qa/internal/releases"
 	"verity-qa/internal/reports"
+	"verity-qa/internal/seed"
 	"verity-qa/internal/traceability"
 	"verity-qa/internal/users"
 	"verity-qa/internal/web"
@@ -71,6 +72,15 @@ func main() {
 	}
 	defer pool.Close()
 	log.Printf("connected to PostgreSQL (%s:%d/%s)", dbCfg.Host, dbCfg.Port, dbCfg.Name)
+
+	if err := db.RunMigrationsUp(dbCfg); err != nil {
+		log.Fatalf("database migration failed: %v", err)
+	}
+	log.Println("database migrations up to date")
+
+	if err := seed.EnsureStarterWorkspace(ctx, pool); err != nil {
+		log.Printf("warning: seeding starter workspace: %v", err)
+	}
 
 	renderer, err := web.NewRenderer("web/templates")
 	if err != nil {
@@ -167,6 +177,7 @@ func newRouter(deps AppDeps) http.Handler {
 		protected.Get("/projects/{id}", projectHandler.ShowProject)
 		protected.Post("/projects/{id}/update", projectHandler.UpdateProject)
 		protected.Post("/projects/{id}/archive", projectHandler.ArchiveProject)
+		protected.Post("/projects/{id}/restore", projectHandler.RestoreProject)
 		protected.Post("/projects/{id}/members", projectHandler.UpsertMember)
 		protected.Post("/projects/{id}/members/{userID}/remove", projectHandler.RemoveMember)
 
@@ -226,6 +237,8 @@ func newRouter(deps AppDeps) http.Handler {
 			protected.Get("/defects/export", deps.ExcelHandler.ExportDefects)
 			protected.Get("/import", deps.ExcelHandler.ShowImport)
 			protected.Post("/import", deps.ExcelHandler.HandleImport)
+			protected.Post("/import/bulk", deps.ExcelHandler.HandleBulkImport)
+			protected.Get("/import/sample/{kind}", deps.ExcelHandler.DownloadSampleCSV)
 		}
 
 		// Administrator-only user management routes.
