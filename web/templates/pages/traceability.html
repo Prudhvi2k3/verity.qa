@@ -1,0 +1,191 @@
+{{define "content"}}
+{{template "traceability_content" .}}
+{{end}}
+
+{{define "traceability_content"}}
+<div id="traceability-content">
+  <div class="v-page-header">
+    <div class="min-w-0">
+      <p class="v-eyebrow">Requirements coverage</p>
+      <h1 class="v-page-title">Traceability</h1>
+      <p class="v-page-desc">Map product requirements to reusable test cases and track execution coverage.</p>
+    </div>
+    {{if .CanCreate}}
+    <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createReqModal">
+        {{template "icon" "plus"}} Add requirement
+      </button>
+    </div>
+    {{end}}
+  </div>
+
+  <div class="v-metrics-grid mb-3">
+    <div class="v-metric-card" style="padding:12px 16px;">
+      <p class="v-metric-label">Total requirements</p>
+      <p class="mt-1 mb-0 fw-semibold" style="font-size:20px;">{{.Summary.Total}}</p>
+    </div>
+    <div class="v-metric-card" style="padding:12px 16px;">
+      <p class="v-metric-label">Covered</p>
+      <p class="mt-1 mb-0 fw-semibold v-tone-pass" style="font-size:20px;">{{.Summary.Covered}}</p>
+    </div>
+    <div class="v-metric-card" style="padding:12px 16px;">
+      <p class="v-metric-label">Uncovered</p>
+      <p class="mt-1 mb-0 fw-semibold v-tone-fail" style="font-size:20px;">{{.Summary.Uncovered}}</p>
+    </div>
+    <div class="v-metric-card" style="padding:12px 16px;">
+      <p class="v-metric-label">Coverage rate</p>
+      <p class="mt-1 mb-0 fw-semibold v-tone-progress" style="font-size:20px;">{{.Summary.CoveragePct}}%</p>
+    </div>
+  </div>
+
+  {{if .Notice}}<div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>{{end}}
+  {{if .Error}}<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>{{end}}
+
+  <form class="d-flex flex-wrap align-items-center gap-2 mb-3"
+        hx-get="/traceability"
+        hx-target="#traceability-table"
+        hx-trigger="input changed delay:250ms from:find input, change from:find select">
+    <div class="position-relative flex-grow-1" style="min-width:200px;max-width:300px;">
+      <span class="v-search-icon">{{template "icon" "search"}}</span>
+      <input type="search" name="q" value="{{.Filter.Query}}" placeholder="Search REQ-ID, title..." class="v-filter-input w-100" aria-label="Search requirements" />
+    </div>
+    <select name="project" class="v-filter-select" aria-label="Filter by project">
+      <option value="0">All projects</option>
+      {{range .Projects}}<option value="{{.ID}}" {{if eq $.Filter.ProjectID .ID}}selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+    <select name="status" class="v-filter-select" aria-label="Filter by status">
+      <option value="">All statuses</option>
+      {{range .Statuses}}<option value="{{.}}" {{if eq $.Filter.Status .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    <select name="coverage" class="v-filter-select" aria-label="Filter by coverage">
+      <option value="">All coverage</option>
+      <option value="covered" {{if eq .Filter.Coverage "covered"}}selected{{end}}>Covered</option>
+      <option value="uncovered" {{if eq .Filter.Coverage "uncovered"}}selected{{end}}>Uncovered</option>
+    </select>
+  </form>
+
+  <div id="traceability-table">
+    {{template "traceability_table" .}}
+  </div>
+</div>
+
+{{if .CanCreate}}
+<div class="modal fade" id="createReqModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-6 fw-semibold">Add requirement</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/traceability" hx-target="#traceability-content" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div class="row g-2">
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project</label>
+              <select name="project_id" required class="form-select form-select-sm" style="height:36px;">
+                {{range .Projects}}<option value="{{.ID}}">{{.Code}} · {{.Name}}</option>{{end}}
+              </select>
+            </div>
+            <div class="col-5">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>
+              <input name="title" required placeholder="e.g. Workspace creation" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-3">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Code (optional)</label>
+              <input name="code" placeholder="Auto (REQ-101)" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <textarea name="description" rows="2" class="form-control form-control-sm"></textarea>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Priority</label>
+              <select name="priority" class="form-select form-select-sm" style="height:36px;">
+                {{range .Priorities}}<option value="{{.}}" {{if eq . "Medium"}}selected{{end}}>{{.}}</option>{{end}}
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Status</label>
+              <select name="status" class="form-select form-select-sm" style="height:36px;">
+                {{range .Statuses}}<option value="{{.}}" {{if eq . "Active"}}selected{{end}}>{{.}}</option>{{end}}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Link test cases (optional)</label>
+            <div class="border rounded p-2" style="max-height:150px;overflow-y:auto;">
+              {{range .TestCases}}
+              <label class="d-flex align-items-center gap-2 py-1" style="font-size:12px;cursor:pointer;">
+                <input type="checkbox" name="test_case_ids" value="{{.ID}}" />
+                <span class="fw-medium">{{.Code}}</span> · <span>{{.Title}}</span>
+              </label>
+              {{else}}
+              <span style="font-size:11px;color:var(--muted-foreground);">No test cases in library yet.</span>
+              {{end}}
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Save requirement</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "traceability_table"}}
+<div class="v-table-wrap">
+  <div class="border-bottom px-3 py-2">
+    <span class="fw-semibold" style="font-size:12px;">Requirements matrix ({{len .Requirements}})</span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Requirement</th>
+          <th>Project</th>
+          <th>Priority</th>
+          <th>Status</th>
+          <th>Linked tests</th>
+          <th>Coverage</th>
+          <th>Latest execution</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Requirements}}
+        <tr>
+          <td>
+            <a href="/traceability/{{.ID}}" class="d-block">
+              <span class="d-block fw-semibold">{{if .Title}}{{.Title}}{{else}}{{.Description}}{{end}}</span>
+              <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.Code}}</span>
+            </a>
+          </td>
+          <td>{{.ProjectName}}</td>
+          <td><span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span></td>
+          <td><span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span></td>
+          <td style="font-variant-numeric:tabular-nums;">{{.LinkedCount}}</td>
+          <td>
+            {{if eq .CoverageLabel "Covered"}}
+            <span class="v-status-badge v-badge-pass"><span class="v-status-dot"></span>Covered</span>
+            {{else}}
+            <span class="v-status-badge v-badge-fail"><span class="v-status-dot"></span>Uncovered</span>
+            {{end}}
+          </td>
+          <td><span class="v-status-badge {{statusClass .LatestStatus}}"><span class="v-status-dot"></span>{{.LatestStatus}}</span></td>
+          <td class="text-end"><a href="/traceability/{{.ID}}" class="v-icon-btn">{{template "icon" "arrow-right"}}</a></td>
+        </tr>
+        {{else}}
+        <tr><td colspan="8" class="text-center py-5" style="color:var(--muted-foreground);">No requirements found.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}

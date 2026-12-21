@@ -17,11 +17,14 @@ import (
 	"verity-qa/internal/auth"
 	"verity-qa/internal/db"
 	"verity-qa/internal/defects"
+	"verity-qa/internal/excel"
 	"verity-qa/internal/executions"
 	"verity-qa/internal/library"
 	"verity-qa/internal/overview"
 	"verity-qa/internal/projects"
+	"verity-qa/internal/releases"
 	"verity-qa/internal/reports"
+	"verity-qa/internal/traceability"
 	"verity-qa/internal/users"
 	"verity-qa/internal/web"
 )
@@ -36,7 +39,10 @@ type AppDeps struct {
 	LibraryRepo     library.Repository
 	ExecutionRepo   executions.Repository
 	DefectRepo      defects.Repository
+	TraceRepo       traceability.Repository
+	ReleaseRepo     releases.Repository
 	ReportRepo      reports.Repository
+	ExcelHandler    *excel.Handler
 	EvidenceStorage *executions.LocalEvidenceStorage
 	OverviewRepo    overview.Repository
 }
@@ -76,16 +82,22 @@ func main() {
 		log.Fatalf("failed to initialize evidence storage: %v", err)
 	}
 
+	excelExporter := excel.NewExporter(excel.DefaultTemplatePath, pool)
+	projectStore := projects.NewStore(pool)
+
 	router := newRouter(AppDeps{
 		Renderer:        renderer,
 		Pinger:          pool,
 		AuthStore:       auth.NewStore(pool),
 		UserRepo:        users.NewStore(pool),
-		ProjectRepo:     projects.NewStore(pool),
+		ProjectRepo:     projectStore,
 		LibraryRepo:     library.NewStore(pool),
 		ExecutionRepo:   executions.NewStore(pool),
 		DefectRepo:      defects.NewStore(pool),
+		TraceRepo:       traceability.NewStore(pool),
+		ReleaseRepo:     releases.NewStore(pool),
 		ReportRepo:      reports.NewStore(pool),
+		ExcelHandler:    excel.NewHandler(excelExporter, pool, projectStore, renderer),
 		EvidenceStorage: evidenceStorage,
 		OverviewRepo:    overview.NewStore(pool),
 	})
@@ -190,6 +202,31 @@ func newRouter(deps AppDeps) http.Handler {
 
 		reportHandler := reports.NewHandler(deps.ReportRepo, deps.ProjectRepo, deps.ExecutionRepo, deps.Renderer)
 		protected.Get("/reports", reportHandler.ShowReports)
+
+		traceHandler := traceability.NewHandler(deps.TraceRepo, deps.ProjectRepo, deps.LibraryRepo, deps.Renderer)
+		protected.Get("/traceability", traceHandler.ListRequirements)
+		protected.Post("/traceability", traceHandler.CreateRequirement)
+		protected.Get("/traceability/{id}", traceHandler.ShowRequirement)
+		protected.Post("/traceability/{id}/update", traceHandler.UpdateRequirement)
+		protected.Post("/traceability/{id}/cases", traceHandler.LinkCases)
+		protected.Post("/traceability/{id}/cases/{tcID}/unlink", traceHandler.UnlinkCase)
+
+		releaseHandler := releases.NewHandler(deps.ReleaseRepo, deps.ProjectRepo, deps.ExecutionRepo, deps.Renderer)
+		protected.Get("/releases", releaseHandler.ListReleases)
+		protected.Post("/releases", releaseHandler.CreateRelease)
+		protected.Get("/releases/{id}", releaseHandler.ShowRelease)
+		protected.Post("/releases/{id}/update", releaseHandler.UpdateRelease)
+		protected.Get("/release", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/releases", http.StatusFound)
+		})
+
+		if deps.ExcelHandler != nil {
+			protected.Get("/executions/{id}/export", deps.ExcelHandler.ExportInstance)
+			protected.Get("/library/export", deps.ExcelHandler.ExportLibrary)
+			protected.Get("/defects/export", deps.ExcelHandler.ExportDefects)
+			protected.Get("/import", deps.ExcelHandler.ShowImport)
+			protected.Post("/import", deps.ExcelHandler.HandleImport)
+		}
 
 		// Administrator-only user management routes.
 		protected.Group(func(admin chi.Router) {

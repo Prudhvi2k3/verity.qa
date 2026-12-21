@@ -16,11 +16,14 @@ import (
 
 	"verity-qa/internal/auth"
 	"verity-qa/internal/defects"
+	"verity-qa/internal/excel"
 	"verity-qa/internal/executions"
 	"verity-qa/internal/library"
 	"verity-qa/internal/overview"
 	"verity-qa/internal/projects"
+	"verity-qa/internal/releases"
 	"verity-qa/internal/reports"
+	"verity-qa/internal/traceability"
 	"verity-qa/internal/users"
 	"verity-qa/internal/web"
 )
@@ -510,6 +513,155 @@ func (m *memDefectRepo) GetEvidenceForDownload(_ context.Context, evidenceID int
 	return ev, nil
 }
 
+type memTraceRepo struct {
+	reqs     []traceability.Requirement
+	linked   map[int64][]traceability.LinkedTestCase
+	projRepo *memProjectRepo
+}
+
+func (m *memTraceRepo) List(_ context.Context, _ *auth.SessionUser, _ traceability.Filter) ([]traceability.Requirement, traceability.Summary, error) {
+	var s traceability.Summary
+	for _, r := range m.reqs {
+		s.Total++
+		if r.LinkedCount > 0 {
+			s.Covered++
+		} else {
+			s.Uncovered++
+		}
+	}
+	if s.Total > 0 {
+		s.CoveragePct = (s.Covered * 100) / s.Total
+	}
+	return m.reqs, s, nil
+}
+func (m *memTraceRepo) GetDetail(_ context.Context, id int64, actor *auth.SessionUser) (traceability.Requirement, []traceability.LinkedTestCase, string, error) {
+	for _, r := range m.reqs {
+		if r.ID == id {
+			role := "admin"
+			if actor.Role != "admin" {
+				_, _, _, roleVal, err := m.projRepo.GetDetail(context.Background(), r.ProjectID, actor)
+				if err != nil {
+					return traceability.Requirement{}, nil, "", traceability.ErrForbidden
+				}
+				role = roleVal
+			}
+			return r, m.linked[id], role, nil
+		}
+	}
+	return traceability.Requirement{}, nil, "", traceability.ErrReqNotFound
+}
+func (m *memTraceRepo) Create(_ context.Context, in traceability.CreateInput, actor *auth.SessionUser) (traceability.Requirement, error) {
+	if !traceability.CanManageRequirements(actor, "admin") && actor.Role != "admin" {
+		return traceability.Requirement{}, traceability.ErrForbidden
+	}
+	id := int64(len(m.reqs) + 1)
+	r := traceability.Requirement{
+		ID: id, ProjectID: in.ProjectID, ProjectCode: "PRJ-001", ProjectName: "TaskHub",
+		Code: "REQ-101", Title: in.Title, Description: in.Description,
+		Priority: in.Priority, Status: in.Status, LinkedCount: len(in.TestCaseIDs),
+		CoverageLabel: "Uncovered", LatestStatus: "Not run",
+	}
+	if r.LinkedCount > 0 {
+		r.CoverageLabel = "Covered"
+		for _, tcID := range in.TestCaseIDs {
+			m.linked[id] = append(m.linked[id], traceability.LinkedTestCase{TestCaseID: tcID, Code: "TC-2048", Title: "Create workspace", Priority: "High", VersionNumber: 1, LatestExec: "Passed"})
+		}
+	}
+	m.reqs = append(m.reqs, r)
+	return r, nil
+}
+func (m *memTraceRepo) Update(_ context.Context, id int64, in traceability.UpdateInput, actor *auth.SessionUser) (traceability.Requirement, error) {
+	r, _, role, err := m.GetDetail(context.Background(), id, actor)
+	if err != nil {
+		return traceability.Requirement{}, err
+	}
+	if !traceability.CanManageRequirements(actor, role) {
+		return traceability.Requirement{}, traceability.ErrForbidden
+	}
+	r.Title = in.Title
+	m.reqs[0] = r
+	return r, nil
+}
+func (m *memTraceRepo) LinkTestCases(_ context.Context, reqID int64, tcIDs []int64, actor *auth.SessionUser) (int, error) {
+	_, _, role, err := m.GetDetail(context.Background(), reqID, actor)
+	if err != nil {
+		return 0, err
+	}
+	if !traceability.CanManageRequirements(actor, role) {
+		return 0, traceability.ErrForbidden
+	}
+	for _, id := range tcIDs {
+		m.linked[reqID] = append(m.linked[reqID], traceability.LinkedTestCase{TestCaseID: id, Code: "TC-2048", Title: "Create workspace", Priority: "High", VersionNumber: 1, LatestExec: "Not run"})
+	}
+	m.reqs[0].LinkedCount = len(m.linked[reqID])
+	m.reqs[0].CoverageLabel = "Covered"
+	return len(tcIDs), nil
+}
+func (m *memTraceRepo) UnlinkTestCase(_ context.Context, reqID, _ int64, actor *auth.SessionUser) error {
+	_, _, role, err := m.GetDetail(context.Background(), reqID, actor)
+	if err != nil {
+		return err
+	}
+	if !traceability.CanManageRequirements(actor, role) {
+		return traceability.ErrForbidden
+	}
+	m.linked[reqID] = nil
+	m.reqs[0].LinkedCount = 0
+	m.reqs[0].CoverageLabel = "Uncovered"
+	return nil
+}
+
+type memReleaseRepo struct {
+	items    []releases.Release
+	projRepo *memProjectRepo
+}
+
+func (m *memReleaseRepo) List(_ context.Context, _ *auth.SessionUser, _ int64) ([]releases.Release, error) {
+	return m.items, nil
+}
+func (m *memReleaseRepo) GetDetail(_ context.Context, id int64, actor *auth.SessionUser) (releases.Release, []releases.AssociatedInstance, string, error) {
+	for _, r := range m.items {
+		if r.ID == id {
+			role := "admin"
+			if actor.Role != "admin" {
+				_, _, _, roleVal, err := m.projRepo.GetDetail(context.Background(), r.ProjectID, actor)
+				if err != nil {
+					return releases.Release{}, nil, "", releases.ErrForbidden
+				}
+				role = roleVal
+			}
+			return r, nil, role, nil
+		}
+	}
+	return releases.Release{}, nil, "", releases.ErrReleaseNotFound
+}
+func (m *memReleaseRepo) Create(_ context.Context, in releases.CreateInput, actor *auth.SessionUser) (releases.Release, error) {
+	if actor.Role != "admin" && actor.Role != "qa_lead" {
+		return releases.Release{}, releases.ErrForbidden
+	}
+	r := releases.Release{
+		ID: int64(len(m.items) + 1), ProjectID: in.ProjectID, ProjectCode: "PRJ-001", ProjectName: "TaskHub",
+		Version: in.Version, Title: in.Title, Description: in.Description, InstanceCount: len(in.InstanceIDs),
+	}
+	releases.EvaluateReadiness(&r)
+	m.items = append(m.items, r)
+	return r, nil
+}
+func (m *memReleaseRepo) Update(_ context.Context, id int64, in releases.UpdateInput, actor *auth.SessionUser) (releases.Release, error) {
+	r, _, role, err := m.GetDetail(context.Background(), id, actor)
+	if err != nil {
+		return releases.Release{}, err
+	}
+	if !releases.CanManageRelease(actor, role) {
+		return releases.Release{}, releases.ErrForbidden
+	}
+	r.Version = in.Version
+	r.InstanceCount = len(in.InstanceIDs)
+	releases.EvaluateReadiness(&r)
+	m.items[0] = r
+	return r, nil
+}
+
 type stubReportRepo struct{}
 
 func (stubReportRepo) Generate(_ context.Context, _ *auth.SessionUser, _ reports.Filter) (reports.ReportData, error) {
@@ -700,6 +852,9 @@ func setupTestRouter(t *testing.T, pinger stubPinger) (http.Handler, *memUserRep
 		projRepo: pRepo,
 	}
 
+	tRepo := &memTraceRepo{linked: make(map[int64][]traceability.LinkedTestCase), projRepo: pRepo}
+	rRepo := &memReleaseRepo{projRepo: pRepo}
+
 	router := newRouter(AppDeps{
 		Renderer:        renderer,
 		Pinger:          pinger,
@@ -709,7 +864,10 @@ func setupTestRouter(t *testing.T, pinger stubPinger) (http.Handler, *memUserRep
 		LibraryRepo:     lRepo,
 		ExecutionRepo:   eRepo,
 		DefectRepo:      dRepo,
+		TraceRepo:       tRepo,
+		ReleaseRepo:     rRepo,
 		ReportRepo:      stubReportRepo{},
+		ExcelHandler:    excel.NewHandler(excel.NewExporter(excel.DefaultTemplatePath, nil), nil, pRepo, renderer),
 		EvidenceStorage: evStorage,
 		OverviewRepo:    stubOverviewRepo{},
 	})
@@ -1152,5 +1310,142 @@ func TestDefectsAndReports(t *testing.T) {
 	router.ServeHTTP(recRep, reqRep)
 	if recRep.Code != http.StatusOK || !strings.Contains(recRep.Body.String(), "Project-wise testing summary") || !strings.Contains(recRep.Body.String(), "TaskHub") {
 		t.Fatalf("expected 200 reports page with TaskHub summary, got %d", recRep.Code)
+	}
+}
+
+func TestAllNavigationRoutesAndReleaseRedirect(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	routes := []string{"/", "/projects", "/library", "/executions", "/defects", "/traceability", "/releases", "/reports", "/users"}
+	for _, path := range routes {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected 200 for %s, got %d", path, rec.Code)
+		}
+	}
+
+	reqLegacy := httptest.NewRequest(http.MethodGet, "/release", nil)
+	reqLegacy.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recLegacy := httptest.NewRecorder()
+	router.ServeHTTP(recLegacy, reqLegacy)
+	if recLegacy.Code != http.StatusFound || recLegacy.Header().Get("Location") != "/releases" {
+		t.Errorf("expected 302 -> /releases for /release, got %d (%s)", recLegacy.Code, recLegacy.Header().Get("Location"))
+	}
+}
+
+func TestTraceabilityAndReleaseReadiness(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// Admin creates requirement REQ-101 without linked cases -> Uncovered.
+	reqForm := url.Values{
+		"project_id":  {"1"},
+		"title":       {"Workspace creation"},
+		"description": {"Users can create workspaces"},
+		"priority":    {"High"},
+		"status":      {"Active"},
+		"csrf_token":  {"admin-csrf"},
+	}
+	reqCreate := httptest.NewRequest(http.MethodPost, "/traceability", strings.NewReader(reqForm.Encode()))
+	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recCreate := httptest.NewRecorder()
+	router.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusSeeOther && recCreate.Code != http.StatusOK {
+		t.Fatalf("expected requirement creation to succeed, got %d", recCreate.Code)
+	}
+
+	// Non-member QA engineer gets 403 on /traceability/1.
+	reqDenied := httptest.NewRequest(http.MethodGet, "/traceability/1", nil)
+	reqDenied.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recDenied := httptest.NewRecorder()
+	router.ServeHTTP(recDenied, reqDenied)
+	if recDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-member on /traceability/1, got %d", recDenied.Code)
+	}
+
+	// Admin links TC-2048 -> Covered.
+	linkForm := url.Values{"test_case_ids": {"1"}, "csrf_token": {"admin-csrf"}}
+	reqLink := httptest.NewRequest(http.MethodPost, "/traceability/1/cases", strings.NewReader(linkForm.Encode()))
+	reqLink.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLink.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	router.ServeHTTP(httptest.NewRecorder(), reqLink)
+
+	reqView := httptest.NewRequest(http.MethodGet, "/traceability/1", nil)
+	reqView.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recView := httptest.NewRecorder()
+	router.ServeHTTP(recView, reqView)
+	if recView.Code != http.StatusOK || !strings.Contains(recView.Body.String(), "Covered") || !strings.Contains(recView.Body.String(), "TC-2048") {
+		t.Fatalf("expected Covered requirement with TC-2048, got %d", recView.Code)
+	}
+
+	// Admin creates release assessment with 0 instances -> Blocked.
+	relForm := url.Values{"project_id": {"1"}, "version": {"2.18.0-rc.3"}, "title": {"RC3"}, "csrf_token": {"admin-csrf"}}
+	reqRel := httptest.NewRequest(http.MethodPost, "/releases", strings.NewReader(relForm.Encode()))
+	reqRel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqRel.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	router.ServeHTTP(httptest.NewRecorder(), reqRel)
+
+	reqRelView := httptest.NewRequest(http.MethodGet, "/releases/1", nil)
+	reqRelView.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recRelView := httptest.NewRecorder()
+	router.ServeHTTP(recRelView, reqRelView)
+	if recRelView.Code != http.StatusOK || !strings.Contains(recRelView.Body.String(), "Blocked") {
+		t.Fatalf("expected Blocked release assessment, got %d", recRelView.Code)
+	}
+
+	// Verify transparent EvaluateReadiness rules directly.
+	readyRel := releases.Release{InstanceCount: 1, TotalCases: 5, Passed: 5}
+	releases.EvaluateReadiness(&readyRel)
+	if readyRel.Readiness != "Ready" || readyRel.CompletionPct != 100 {
+		t.Fatalf("expected Ready at 100%%, got %s (%d%%)", readyRel.Readiness, readyRel.CompletionPct)
+	}
+
+	critDefectRel := releases.Release{InstanceCount: 1, TotalCases: 5, Passed: 5, Defects: releases.DefectCounts{Critical: 1}}
+	releases.EvaluateReadiness(&critDefectRel)
+	if critDefectRel.Readiness != "Blocked" {
+		t.Fatalf("expected Blocked when Critical defect open, got %s", critDefectRel.Readiness)
+	}
+}
+
+func TestExcelImportPermissionsAndValidation(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// QA engineer cannot access /import -> 403.
+	reqEng := httptest.NewRequest(http.MethodGet, "/import", nil)
+	reqEng.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recEng := httptest.NewRecorder()
+	router.ServeHTTP(recEng, reqEng)
+	if recEng.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for qa_engineer on /import, got %d", recEng.Code)
+	}
+
+	// Admin can access /import -> 200.
+	reqAdmin := httptest.NewRequest(http.MethodGet, "/import", nil)
+	reqAdmin.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recAdmin := httptest.NewRecorder()
+	router.ServeHTTP(recAdmin, reqAdmin)
+	if recAdmin.Code != http.StatusOK || !strings.Contains(recAdmin.Body.String(), "Import QA workbook") {
+		t.Fatalf("expected 200 on /import, got %d", recAdmin.Code)
+	}
+
+	// Uploading a non-.xlsx file is rejected with 422.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("csrf_token", "admin-csrf")
+	_ = mw.WriteField("project_id", "1")
+	fw, _ := mw.CreateFormFile("workbook", "bad.csv")
+	_, _ = fw.Write([]byte("a,b,c"))
+	_ = mw.Close()
+
+	reqBad := httptest.NewRequest(http.MethodPost, "/import", &body)
+	reqBad.Header.Set("Content-Type", mw.FormDataContentType())
+	reqBad.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recBad := httptest.NewRecorder()
+	router.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for non-.xlsx upload, got %d", recBad.Code)
 	}
 }

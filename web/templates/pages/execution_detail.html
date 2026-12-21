@@ -25,8 +25,9 @@
     {{if .Instance.Description}}<p class="v-page-desc">{{.Instance.Description}}</p>{{end}}
   </div>
 
-  {{if .CanManage}}
   <div class="d-flex flex-wrap flex-shrink-0 align-items-center gap-2">
+    <a href="/executions/{{.Instance.ID}}/export" class="v-btn-outline-sm">Export to Excel</a>
+    {{if .CanManage}}
     {{if or (eq .Instance.Status "Not started") (eq .Instance.Status "Paused")}}
     <form class="m-0" hx-post="/executions/{{.Instance.ID}}/transition" hx-target="#execution-detail-content" hx-swap="innerHTML">
       <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
@@ -59,8 +60,8 @@
     <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#addCasesModal">
       {{template "icon" "plus"}} Add test cases
     </button>
+    {{end}}
   </div>
-  {{end}}
 </div>
 
 {{if .Notice}}

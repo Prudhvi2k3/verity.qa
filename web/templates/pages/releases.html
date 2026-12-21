@@ -1,0 +1,151 @@
+{{define "content"}}
+{{template "releases_content" .}}
+{{end}}
+
+{{define "releases_content"}}
+<div id="releases-content">
+  <div class="v-page-header">
+    <div class="min-w-0">
+      <p class="v-eyebrow">Release readiness</p>
+      <h1 class="v-page-title">Releases</h1>
+      <p class="v-page-desc">Evaluate release readiness from live testing execution completion and unresolved defect risk.</p>
+    </div>
+    {{if .CanCreate}}
+    <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createReleaseModal">
+        {{template "icon" "plus"}} New release assessment
+      </button>
+    </div>
+    {{end}}
+  </div>
+
+  {{if .Notice}}<div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>{{end}}
+  {{if .Error}}<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>{{end}}
+
+  <form class="d-flex align-items-center gap-2 mb-3"
+        hx-get="/releases"
+        hx-target="#releases-table"
+        hx-trigger="change from:find select">
+    <select name="project" class="v-filter-select" aria-label="Filter by project">
+      <option value="0">All projects</option>
+      {{range .Projects}}<option value="{{.ID}}" {{if eq $.ProjectID .ID}}selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </form>
+
+  <div id="releases-table">
+    {{template "releases_table" .}}
+  </div>
+</div>
+
+{{if .CanCreate}}
+<div class="modal fade" id="createReleaseModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-6 fw-semibold">Create release assessment</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/releases" hx-target="#releases-content" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div class="row g-2">
+            <div class="col-5">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project</label>
+              <select name="project_id" required class="form-select form-select-sm" style="height:36px;">
+                {{range .Projects}}<option value="{{.ID}}">{{.Code}} · {{.Name}}</option>{{end}}
+              </select>
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Version</label>
+              <input name="version" required placeholder="e.g. 2.18.0-rc.3" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-3">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Target date</label>
+              <input name="target_date" type="date" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Release title</label>
+            <input name="title" placeholder="e.g. Sprint 24 Production Release" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <textarea name="description" rows="2" class="form-control form-control-sm"></textarea>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Associate testing instances</label>
+            <div class="border rounded p-2" style="max-height:160px;overflow-y:auto;">
+              {{range .Instances}}
+              <label class="d-flex align-items-center gap-2 py-1" style="font-size:12px;cursor:pointer;">
+                <input type="checkbox" name="instance_ids" value="{{.ID}}" />
+                <span class="fw-medium">{{.Name}}</span>
+                <span style="font-size:10px;color:var(--muted-foreground);">({{.ProjectName}} · {{.Status}})</span>
+              </label>
+              {{else}}
+              <span style="font-size:11px;color:var(--muted-foreground);">No testing instances available.</span>
+              {{end}}
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Create assessment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "releases_table"}}
+<div class="v-table-wrap">
+  <div class="border-bottom px-3 py-2">
+    <span class="fw-semibold" style="font-size:12px;">Release assessments ({{len .Releases}})</span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Release</th>
+          <th>Project</th>
+          <th>Readiness</th>
+          <th>Completion</th>
+          <th>P / F / B / N</th>
+          <th>Open Crit/High defects</th>
+          <th>Target date</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Releases}}
+        <tr>
+          <td>
+            <a href="/releases/{{.ID}}" class="d-block">
+              <span class="d-block fw-semibold">{{.Version}}</span>
+              {{if .Title}}<span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.Title}}</span>{{end}}
+            </a>
+          </td>
+          <td>{{.ProjectName}}</td>
+          <td><span class="v-status-badge {{statusClass .Readiness}}"><span class="v-status-dot"></span>{{.Readiness}}</span></td>
+          <td style="min-width:110px;">
+            <div class="d-flex align-items-center gap-2">
+              <div class="v-progress-track flex-grow-1"><div class="v-progress-fill" style="width:{{.CompletionPct}}%;"></div></div>
+              <span style="font-size:11px;">{{.CompletionPct}}%</span>
+            </div>
+          </td>
+          <td style="font-size:11px;white-space:nowrap;">
+            <span class="v-tone-pass">{{.Passed}}</span> / <span class="v-tone-fail">{{.Failed}}</span> / <span class="v-tone-blocked">{{.Blocked}}</span> / <span style="color:var(--muted-foreground);">{{.NotRun}}</span>
+          </td>
+          <td>{{.Defects.Critical}} Crit · {{.Defects.High}} High</td>
+          <td style="color:var(--muted-foreground);white-space:nowrap;">{{if .TargetDate}}{{.TargetDate.Format "Jan 2, 2006"}}{{else}}—{{end}}</td>
+          <td class="text-end"><a href="/releases/{{.ID}}" class="v-icon-btn">{{template "icon" "arrow-right"}}</a></td>
+        </tr>
+        {{else}}
+        <tr><td colspan="8" class="text-center py-5" style="color:var(--muted-foreground);">No release assessments created yet.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}

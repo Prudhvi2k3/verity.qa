@@ -1,0 +1,151 @@
+{{define "content"}}
+<div id="traceability-detail-content">
+  {{template "traceability_detail_content" .}}
+</div>
+{{end}}
+
+{{define "traceability_detail_content"}}
+<div class="mb-3 d-flex align-items-center justify-content-between">
+  <a href="/traceability" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
+    {{template "icon" "arrow-left"}} All requirements
+  </a>
+  <span style="font-size:11px;color:var(--muted-foreground);">
+    Project: <a href="/projects/{{.Requirement.ProjectID}}" class="fw-medium" style="color:var(--foreground);">{{.Requirement.ProjectName}}</a>
+  </span>
+</div>
+
+<div class="v-page-header">
+  <div class="min-w-0">
+    <p class="v-eyebrow">{{.Requirement.Code}} · {{.Requirement.ProjectCode}}</p>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <h1 class="v-page-title">{{if .Requirement.Title}}{{.Requirement.Title}}{{else}}{{.Requirement.Code}}{{end}}</h1>
+      <span class="v-sev-badge {{severityClass .Requirement.Priority}}">{{.Requirement.Priority}}</span>
+      <span class="v-status-badge {{statusClass .Requirement.Status}}"><span class="v-status-dot"></span>{{.Requirement.Status}}</span>
+    </div>
+    {{if .Requirement.Description}}<p class="v-page-desc">{{.Requirement.Description}}</p>{{end}}
+  </div>
+  {{if .CanManage}}
+  <div class="d-flex flex-shrink-0 align-items-center gap-2">
+    <button type="button" class="v-btn-outline-sm" data-bs-toggle="modal" data-bs-target="#editReqModal">{{template "icon" "edit-3"}} Edit</button>
+    <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#linkCasesModal">{{template "icon" "plus"}} Link test cases</button>
+  </div>
+  {{end}}
+</div>
+
+{{if .Notice}}<div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>{{end}}
+{{if .Error}}<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>{{end}}
+
+<div class="v-table-wrap">
+  <div class="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
+    <span class="fw-semibold" style="font-size:12px;">Linked test cases ({{len .LinkedCases}})</span>
+    <span style="font-size:11px;color:var(--muted-foreground);">Coverage: <strong>{{.Requirement.CoverageLabel}}</strong></span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Test case</th>
+          <th>Priority</th>
+          <th>Latest version</th>
+          <th>Latest execution</th>
+          <th>Open defects</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .LinkedCases}}
+        <tr>
+          <td><a href="/library/{{.TestCaseID}}" class="fw-semibold">{{.Code}}</a> · {{.Title}}</td>
+          <td><span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span></td>
+          <td style="color:var(--muted-foreground);">v{{.VersionNumber}}</td>
+          <td><span class="v-status-badge {{statusClass .LatestExec}}"><span class="v-status-dot"></span>{{.LatestExec}}</span></td>
+          <td>{{.OpenDefects}}</td>
+          <td class="text-end">
+            {{if $.CanManage}}
+            <form class="m-0 d-inline" hx-post="/traceability/{{$.Requirement.ID}}/cases/{{.TestCaseID}}/unlink" hx-target="#traceability-detail-content" hx-swap="innerHTML">
+              <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
+              <button type="submit" class="v-icon-btn" title="Unlink">{{template "icon" "trash-2"}}</button>
+            </form>
+            {{end}}
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="6" class="text-center py-5" style="color:var(--muted-foreground);">Uncovered requirement: no test cases linked yet.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{{if .CanManage}}
+<div class="modal fade" id="editReqModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-6 fw-semibold">Edit {{.Requirement.Code}}</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/traceability/{{.Requirement.ID}}/update" hx-target="#traceability-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>
+            <input name="title" required value="{{.Requirement.Title}}" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <textarea name="description" rows="2" class="form-control form-control-sm">{{.Requirement.Description}}</textarea>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Priority</label>
+              <select name="priority" class="form-select form-select-sm" style="height:36px;">
+                {{range .Priorities}}<option value="{{.}}" {{if eq . $.Requirement.Priority}}selected{{end}}>{{.}}</option>{{end}}
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Status</label>
+              <select name="status" class="form-select form-select-sm" style="height:36px;">
+                {{range .Statuses}}<option value="{{.}}" {{if eq . $.Requirement.Status}}selected{{end}}>{{.}}</option>{{end}}
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">Save changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="linkCasesModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-6 fw-semibold">Link test cases to {{.Requirement.Code}}</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/traceability/{{.Requirement.ID}}/cases" hx-target="#traceability-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body" style="max-height:320px;overflow-y:auto;">
+          {{range .AllCases}}
+          <label class="d-flex align-items-center gap-2 py-2 border-bottom" style="font-size:12px;cursor:pointer;">
+            <input type="checkbox" name="test_case_ids" value="{{.ID}}" />
+            <span class="fw-semibold">{{.Code}}</span> · <span>{{.Title}}</span>
+          </label>
+          {{else}}
+          <p class="mb-0 text-center" style="font-size:12px;color:var(--muted-foreground);">No test cases available.</p>
+          {{end}}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">Link selected</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
+{{end}}

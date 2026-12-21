@@ -1,0 +1,86 @@
+{{define "content"}}
+<div class="mb-3">
+  <a href="/library" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
+    {{template "icon" "arrow-left"}} Back to Test case library
+  </a>
+</div>
+
+<div class="v-page-header">
+  <div class="min-w-0">
+    <p class="v-eyebrow">Excel integration</p>
+    <h1 class="v-page-title">Import QA workbook</h1>
+    <p class="v-page-desc">Upload a 12-sheet QA workbook (.xlsx). All sheets and rows are validated before any database writes occur.</p>
+  </div>
+</div>
+
+{{if .Error}}
+<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
+{{end}}
+
+{{if .Summary}}
+<div role="status" class="v-notice-pass mb-3">
+  <span>
+    Import completed:
+    <strong>{{.Summary.TestCasesCreated}}</strong> test cases created ({{.Summary.TestCasesSkipped}} skipped),
+    <strong>{{.Summary.RequirementsCreated}}</strong> requirements created ({{.Summary.RequirementsSkipped}} skipped),
+    <strong>{{.Summary.DefectsCreated}}</strong> defects created ({{.Summary.DefectsSkipped}} skipped).
+    {{if gt .Summary.SampleRowsIgnored 0}}({{.Summary.SampleRowsIgnored}} sample/illustrative rows ignored.){{end}}
+  </span>
+</div>
+{{end}}
+
+{{if .ValidationErrors}}
+<div class="v-table-wrap mb-3">
+  <div class="border-bottom px-3 py-2">
+    <span class="fw-semibold v-tone-fail" style="font-size:12px;">Validation errors ({{len .ValidationErrors}})</span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Sheet</th>
+          <th>Row</th>
+          <th>Column</th>
+          <th>Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .ValidationErrors}}
+        <tr>
+          <td class="fw-medium">{{.Sheet}}</td>
+          <td>{{if gt .Row 0}}{{.Row}}{{else}}—{{end}}</td>
+          <td>{{.Column}}</td>
+          <td class="v-tone-fail">{{.Message}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}
+
+<section class="v-panel p-4" style="max-width:620px;">
+  <h2 class="v-panel-title mb-2">Upload .xlsx workbook</h2>
+  <p class="mb-3" style="font-size:12px;color:var(--muted-foreground);">
+    The workbook must contain all 12 standard sheets (<code>01 Overview &amp; Instructions</code> through <code>Lists</code>). Duplicate codes are safely skipped.
+  </p>
+  <form method="post" action="/import" enctype="multipart/form-data" class="d-flex flex-column gap-3">
+    <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+    <div>
+      <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Target project (for requirements &amp; defects)</label>
+      <select name="project_id" required class="form-select form-select-sm" style="height:36px;">
+        {{range .Projects}}
+        <option value="{{.ID}}" {{if eq $.SelectedProjID .ID}}selected{{end}}>{{.Code}} · {{.Name}}</option>
+        {{end}}
+      </select>
+    </div>
+    <div>
+      <label class="form-label mb-1" style="font-size:12px;font-weight:500;">QA Workbook (.xlsx, max 15 MB)</label>
+      <input name="workbook" type="file" accept=".xlsx" required class="form-control form-control-sm" />
+    </div>
+    <div>
+      <button type="submit" class="v-btn-primary-sm" style="height:36px;">Validate &amp; import workbook</button>
+    </div>
+  </form>
+</section>
+{{end}}

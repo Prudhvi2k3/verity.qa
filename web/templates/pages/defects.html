@@ -10,13 +10,14 @@
       <h1 class="v-page-title">Defects</h1>
       <p class="v-page-desc">Report, triage, and track defects linked to projects, test cases, and failed runs.</p>
     </div>
-    {{if .CanCreate}}
     <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <a href="/defects/export?project={{.Filter.ProjectID}}" class="v-btn-outline-sm">Export Excel</a>
+      {{if .CanCreate}}
       <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createDefectModal">
         {{template "icon" "plus"}} Report defect
       </button>
+      {{end}}
     </div>
-    {{end}}
   </div>
 
   {{if .Notice}}

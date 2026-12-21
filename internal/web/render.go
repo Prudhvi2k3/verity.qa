@@ -61,7 +61,7 @@ func ShellDataForUser(pageTitle, breadcrumbTitle, activeNav string, user *auth.S
 		{Key: "executions", Label: "Test executions", Href: "/executions", Icon: "clipboard-check"},
 		{Key: "defects", Label: "Defects", Href: "/defects", Icon: "alert-triangle"},
 		{Key: "traceability", Label: "Traceability", Href: "/traceability", Icon: "git-branch"},
-		{Key: "release", Label: "Release readiness", Href: "/release", Icon: "gauge"},
+		{Key: "release", Label: "Release readiness", Href: "/releases", Icon: "gauge"},
 		{Key: "reports", Label: "Reports & exports", Href: "/reports", Icon: "file-bar-chart-2"},
 		{Key: "users", Label: "Users & access", Href: "/users", Icon: "users", AdminOnly: true},
 	}
@@ -105,12 +105,12 @@ func ShellDataForUser(pageTitle, breadcrumbTitle, activeNav string, user *auth.S
 		BuildTag:        "TaskHub · v2.18.0-rc.3",
 		PulseProject:    "TaskHub 2.18",
 		PulseReadiness:  82,
-		PulseHref:       "/release",
+		PulseHref:       "/releases",
 		Notifications: []Notification{
 			{
 				Title: "2 items need your attention",
 				Body:  "BUG-482 is critical. Release 2.18.0 is waiting on QA sign-off.",
-				Href:  "/release",
+				Href:  "/releases",
 				Label: "View release readiness",
 			},
 		},
@@ -272,7 +272,7 @@ func IsHTMX(r *http.Request) bool {
 
 func statusBadgeClass(status string) string {
 	switch status {
-	case "Passed", "Approved", "Closed", "Active", "Resolved":
+	case "Passed", "Approved", "Closed", "Active", "Resolved", "Ready":
 		return "v-badge-pass"
 	case "Failed", "Open", "Reopened":
 		return "v-badge-fail"
@@ -280,7 +280,7 @@ func statusBadgeClass(status string) string {
 		return "v-badge-blocked"
 	case "In progress", "Ready to retest", "In review":
 		return "v-badge-progress"
-	case "Not run", "Not started", "Draft", "On hold", "Completed", "Archived", "Inactive":
+	case "Not run", "Not started", "Draft", "On hold", "Completed", "Archived", "Inactive", "Deprecated":
 		return "v-badge-neutral"
 	default:
 		return "v-badge-neutral"

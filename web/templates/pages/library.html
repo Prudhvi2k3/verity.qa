@@ -10,16 +10,18 @@
       <h1 class="v-page-title">Test case library</h1>
       <p class="v-page-desc">Maintain approved test cases, immutable revisions, and reusable coverage across projects.</p>
     </div>
-    {{if .CanManage}}
     <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <a href="/library/export" class="v-btn-outline-sm">Export Excel</a>
+      {{if .CanManage}}
+      <a href="/import" class="v-btn-outline-sm">Import workbook</a>
       <button type="button" class="v-btn-outline-sm" data-bs-toggle="modal" data-bs-target="#createCategoryModal">
         {{template "icon" "plus"}} New category
       </button>
       <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createTestCaseModal">
         {{template "icon" "plus"}} Create test case
       </button>
+      {{end}}
     </div>
-    {{end}}
   </div>
 
   <!-- 4 Summary Cards -->
