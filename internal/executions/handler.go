@@ -22,6 +22,7 @@ type ListPageData struct {
 	Shell      web.ShellData
 	Instances  []Instance
 	Projects   []projects.Project
+	Categories []CategoryOption
 	AllUsers   []users.User
 	Statuses   []string
 	Filter     ListFilter
@@ -103,6 +104,13 @@ func (h *Handler) CreateInstance(w http.ResponseWriter, r *http.Request) {
 	ownerID, _ := strconv.ParseInt(r.FormValue("owner_id"), 10, 64)
 	targetDate := parseOptionalDate(r.FormValue("target_date"))
 
+	var catIDs []int64
+	for _, raw := range r.Form["category_ids"] {
+		if cid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && cid > 0 {
+			catIDs = append(catIDs, cid)
+		}
+	}
+
 	input := CreateInstanceInput{
 		ProjectID:    projID,
 		Name:         strings.TrimSpace(r.FormValue("name")),
@@ -112,6 +120,7 @@ func (h *Handler) CreateInstance(w http.ResponseWriter, r *http.Request) {
 		CycleLabel:   strings.TrimSpace(r.FormValue("cycle_label")),
 		OwnerID:      ownerID,
 		TargetDate:   targetDate,
+		CategoryIDs:  catIDs,
 	}
 	if input.ProjectID <= 0 || input.Name == "" {
 		h.renderListError(w, r, actor, http.StatusUnprocessableEntity, "Project and testing instance name are required.")
@@ -488,18 +497,20 @@ func (h *Handler) buildListData(r *http.Request, actor *auth.SessionUser, filter
 	}
 	projs, _ := h.projectRepo.List(r.Context(), actor, "", "", "name")
 	allUsers, _ := h.userRepo.ListActive(r.Context())
+	categories, _ := h.repo.ListCategories(r.Context())
 
 	canCreate := actor != nil && (actor.Role == "admin" || actor.Role == "qa_lead" || len(projs) > 0)
 	return ListPageData{
-		Shell:     web.ShellDataForUser("Test Executions | Verity QA", "Test executions", "executions", actor),
-		Instances: list,
-		Projects:  projs,
-		AllUsers:  allUsers,
-		Statuses:  ValidInstanceStatuses,
-		Filter:    filter,
-		CanCreate: canCreate,
-		Notice:    notice,
-		Error:     errMsg,
+		Shell:      web.ShellDataForUser("Test Executions | Verity QA", "Test executions", "executions", actor),
+		Instances:  list,
+		Projects:   projs,
+		Categories: categories,
+		AllUsers:   allUsers,
+		Statuses:   ValidInstanceStatuses,
+		Filter:     filter,
+		CanCreate:  canCreate,
+		Notice:     notice,
+		Error:      errMsg,
 	}, nil
 }
 

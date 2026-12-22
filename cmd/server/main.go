@@ -171,7 +171,7 @@ func newRouter(deps AppDeps) http.Handler {
 		overviewHandler := overview.NewHandler(deps.OverviewRepo, deps.Renderer)
 		protected.Get("/", overviewHandler.ShowOverview)
 
-		projectHandler := projects.NewHandler(deps.ProjectRepo, deps.UserRepo, deps.Renderer)
+		projectHandler := projects.NewHandler(deps.ProjectRepo, deps.UserRepo, deps.LibraryRepo, deps.Renderer)
 		protected.Get("/projects", projectHandler.ListProjects)
 		protected.Post("/projects", projectHandler.CreateProject)
 		protected.Get("/projects/{id}", projectHandler.ShowProject)
@@ -180,6 +180,8 @@ func newRouter(deps AppDeps) http.Handler {
 		protected.Post("/projects/{id}/restore", projectHandler.RestoreProject)
 		protected.Post("/projects/{id}/members", projectHandler.UpsertMember)
 		protected.Post("/projects/{id}/members/{userID}/remove", projectHandler.RemoveMember)
+		protected.Post("/projects/{id}/test-cases", projectHandler.AddTestCases)
+		protected.Post("/projects/{id}/test-cases/{tcID}/remove", projectHandler.RemoveTestCase)
 
 		libraryHandler := library.NewHandler(deps.LibraryRepo, deps.Renderer)
 		protected.Get("/library", libraryHandler.ListTestCases)

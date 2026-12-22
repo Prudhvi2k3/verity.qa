@@ -117,6 +117,54 @@
   </section>
 </div>
 
+<!-- Project Test Cases Suite -->
+<section class="v-panel mt-3">
+  <div class="v-panel-header">
+    <div>
+      <h2 class="v-panel-title">Project test cases ({{len .TestCases}})</h2>
+      <p class="v-panel-subtitle">Selected from the Test Case Library. Every new testing instance starts with all of these in the Not run state.</p>
+    </div>
+    {{if .CanManage}}
+    <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#addProjectCasesModal">
+      {{template "icon" "plus"}} Select test cases
+    </button>
+    {{end}}
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Test case</th>
+          <th>Category</th>
+          <th>Priority</th>
+          <th>Version</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .TestCases}}
+        <tr>
+          <td><a href="/library/{{.TestCaseID}}" class="fw-semibold">{{.Code}}</a> · {{.Title}}</td>
+          <td>{{.CategoryName}}</td>
+          <td><span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span></td>
+          <td style="color:var(--muted-foreground);">v{{.VersionNumber}}</td>
+          <td class="text-end">
+            {{if $.CanManage}}
+            <form class="m-0 d-inline" hx-post="/projects/{{$.Project.ID}}/test-cases/{{.TestCaseID}}/remove" hx-target="#project-detail-content" hx-swap="innerHTML">
+              <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
+              <button type="submit" class="v-icon-btn" title="Remove from project">{{template "icon" "trash-2"}}</button>
+            </form>
+            {{end}}
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="5" class="text-center py-4" style="color:var(--muted-foreground);">No test cases selected for this project yet.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <section class="v-panel mt-3">
   <div class="v-panel-header">
     <div>
@@ -220,6 +268,42 @@
         <div class="modal-footer">
           <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
           <button type="submit" class="v-btn-primary-sm">Save member</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Add Test Cases to Project Modal -->
+<div class="modal fade" id="addProjectCasesModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold">Select test cases for {{.Project.Name}}</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Selected test cases will be automatically included in every new testing instance in the plain (Not run) state.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/projects/{{.Project.ID}}/test-cases" hx-target="#project-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body" style="max-height:360px;overflow-y:auto;">
+          {{range .LibraryCases}}
+          <label class="d-flex align-items-center gap-2 py-2 border-bottom" style="font-size:12px;cursor:pointer;">
+            <input type="checkbox" name="test_case_ids" value="{{.ID}}" {{if index $.AssignedMap .ID}}checked disabled{{end}} />
+            <div class="min-w-0 flex-grow-1">
+              <span class="fw-semibold">{{.Code}}</span> · <span>{{.Title}}</span>
+              <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.CategoryName}} · v{{.CurrentVersionNumber}}{{if index $.AssignedMap .ID}} · Already in project{{end}}</span>
+            </div>
+            <span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span>
+          </label>
+          {{else}}
+          <p class="mb-0 text-center" style="font-size:12px;color:var(--muted-foreground);">No test cases in the library yet.</p>
+          {{end}}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Add selected to project</button>
         </div>
       </form>
     </div>

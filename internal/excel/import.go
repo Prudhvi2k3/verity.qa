@@ -494,6 +494,12 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 			`, instID, tcID, verID, actor.ID).Scan(&ticID); err != nil {
 				return ImportSummary{}, nil, err
 			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO project_test_cases (project_id, test_case_id, added_by)
+				VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+			`, projectID, tcID, actor.ID); err != nil {
+				return ImportSummary{}, nil, err
+			}
 		} else if err != nil {
 			return ImportSummary{}, nil, err
 		}

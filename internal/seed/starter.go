@@ -208,6 +208,12 @@ func EnsureStarterWorkspace(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
+			INSERT INTO project_test_cases (project_id, test_case_id, added_by)
+			VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+		`, projID, pair.TCID, adminID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO test_executions (test_instance_case_id, test_case_version_id, executed_by, status, actual_result, notes, executed_at)
 			VALUES ($1, $2, $3, 'Passed', 'Verified expected behavior on Staging.', 'Automated + manual check passed.', $4)
 		`, ticID, pair.VerID, adminID, now.Add(-36*time.Hour)); err != nil {
@@ -241,6 +247,12 @@ func EnsureStarterWorkspace(ctx context.Context, pool *pgxpool.Pool) error {
 			INSERT INTO test_instance_cases (testing_instance_id, test_case_id, test_case_version_id, assignee_id, display_order)
 			VALUES ($1, $2, $3, $4, $5) RETURNING id
 		`, regID, pair.TCID, pair.VerID, adminID, idx+1).Scan(&ticID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO project_test_cases (project_id, test_case_id, added_by)
+			VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+		`, projID, pair.TCID, adminID); err != nil {
 			return err
 		}
 		if spec.Status == "Not run" {

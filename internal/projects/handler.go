@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"verity-qa/internal/auth"
+	"verity-qa/internal/library"
 	"verity-qa/internal/users"
 	"verity-qa/internal/web"
 )
@@ -32,6 +33,9 @@ type DetailPageData struct {
 	Shell        web.ShellData
 	Project      Project
 	Members      []Member
+	TestCases    []ProjectTestCase
+	AssignedMap  map[int64]bool
+	LibraryCases []library.TestCase
 	AuditLogs    []AuditEntry
 	AllUsers     []users.User
 	Statuses     []string
@@ -44,14 +48,15 @@ type DetailPageData struct {
 
 // Handler serves project portfolio and workspace management endpoints.
 type Handler struct {
-	repo     Repository
-	userRepo users.Repository
-	renderer *web.Renderer
+	repo        Repository
+	userRepo    users.Repository
+	libraryRepo library.Repository
+	renderer    *web.Renderer
 }
 
 // NewHandler creates a projects Handler.
-func NewHandler(repo Repository, userRepo users.Repository, renderer *web.Renderer) *Handler {
-	return &Handler{repo: repo, userRepo: userRepo, renderer: renderer}
+func NewHandler(repo Repository, userRepo users.Repository, libraryRepo library.Repository, renderer *web.Renderer) *Handler {
+	return &Handler{repo: repo, userRepo: userRepo, libraryRepo: libraryRepo, renderer: renderer}
 }
 
 // ListProjects handles GET /projects.
@@ -326,6 +331,75 @@ func (h *Handler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
 }
 
+// AddTestCases handles POST /projects/{id}/test-cases.
+func (h *Handler) AddTestCases(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	projectID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	_ = r.ParseForm()
+
+	var ids []int64
+	for _, s := range r.Form["test_case_ids"] {
+		if v, err := strconv.ParseInt(s, 10, 64); err == nil && v > 0 {
+			ids = append(ids, v)
+		}
+	}
+	if len(ids) == 0 {
+		h.renderDetail(w, r, actor, projectID, "", "Select at least one test case to add to the project.")
+		return
+	}
+
+	added, err := h.repo.AddTestCases(r.Context(), projectID, ids, actor)
+	if err != nil {
+		if errors.Is(err, ErrForbidden) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		h.renderDetail(w, r, actor, projectID, "", err.Error())
+		return
+	}
+
+	msg := "Added " + strconv.Itoa(added) + " test case(s) to the project suite."
+	if added == 0 {
+		msg = "Selected test cases are already in this project."
+	}
+	if web.IsHTMX(r) {
+		w.Header().Set("HX-Trigger", "closeModals")
+		h.renderDetail(w, r, actor, projectID, msg, "")
+		return
+	}
+	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
+}
+
+// RemoveTestCase handles POST /projects/{id}/test-cases/{tcID}/remove.
+func (h *Handler) RemoveTestCase(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	projectID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	tcID, tcErr := strconv.ParseInt(chi.URLParam(r, "tcID"), 10, 64)
+	if err != nil || tcErr != nil || projectID <= 0 || tcID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+
+	if err := h.repo.RemoveTestCase(r.Context(), projectID, tcID, actor); err != nil {
+		if errors.Is(err, ErrForbidden) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		h.renderDetail(w, r, actor, projectID, "", err.Error())
+		return
+	}
+
+	if web.IsHTMX(r) {
+		h.renderDetail(w, r, actor, projectID, "Test case removed from project suite.", "")
+		return
+	}
+	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
+}
+
 func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *auth.SessionUser, projectID int64, notice, errMsg string) {
 	proj, members, logs, role, err := h.repo.GetDetail(r.Context(), projectID, actor)
 	if err != nil {
@@ -342,10 +416,24 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 	}
 
 	allUsers, _ := h.userRepo.ListActive(r.Context())
+	projCases, _ := h.repo.ListTestCases(r.Context(), projectID, actor)
+	assignedMap := make(map[int64]bool, len(projCases))
+	for _, tc := range projCases {
+		assignedMap[tc.TestCaseID] = true
+	}
+	var libCases []library.TestCase
+	if h.libraryRepo != nil {
+		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{Page: 1, PageSize: 100, SortBy: "name"})
+		libCases = res.Items
+	}
+
 	data := DetailPageData{
 		Shell:        web.ShellDataForUser(proj.Name+" | Verity QA", proj.Name, "projects", actor),
 		Project:      proj,
 		Members:      members,
+		TestCases:    projCases,
+		AssignedMap:  assignedMap,
+		LibraryCases: libCases,
 		AuditLogs:    logs,
 		AllUsers:     allUsers,
 		Statuses:     ValidStatuses,

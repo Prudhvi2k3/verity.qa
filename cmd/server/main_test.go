@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -109,8 +110,9 @@ func (m *memUserRepo) SetActive(_ context.Context, id int64, active bool, _ int6
 }
 
 type memProjectRepo struct {
-	items   []projects.Project
-	members map[int64][]projects.Member
+	items     []projects.Project
+	members   map[int64][]projects.Member
+	testCases map[int64][]projects.ProjectTestCase
 }
 
 func (m *memProjectRepo) List(_ context.Context, actor *auth.SessionUser, _, _, _ string) ([]projects.Project, error) {
@@ -233,6 +235,71 @@ func (m *memProjectRepo) RemoveMember(_ context.Context, projectID, userID int64
 	return nil
 }
 
+func (m *memProjectRepo) ListTestCases(_ context.Context, projectID int64, actor *auth.SessionUser) ([]projects.ProjectTestCase, error) {
+	if _, _, _, _, err := m.GetDetail(context.Background(), projectID, actor); err != nil {
+		return nil, err
+	}
+	if m.testCases == nil {
+		return nil, nil
+	}
+	return m.testCases[projectID], nil
+}
+
+func (m *memProjectRepo) AddTestCases(_ context.Context, projectID int64, testCaseIDs []int64, actor *auth.SessionUser) (int, error) {
+	_, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return 0, err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return 0, projects.ErrForbidden
+	}
+	if m.testCases == nil {
+		m.testCases = make(map[int64][]projects.ProjectTestCase)
+	}
+	existing := make(map[int64]bool)
+	for _, tc := range m.testCases[projectID] {
+		existing[tc.TestCaseID] = true
+	}
+	added := 0
+	for _, id := range testCaseIDs {
+		if id <= 0 || existing[id] {
+			continue
+		}
+		existing[id] = true
+		m.testCases[projectID] = append(m.testCases[projectID], projects.ProjectTestCase{
+			TestCaseID:    id,
+			Code:          fmt.Sprintf("TC-%d", id),
+			Title:         fmt.Sprintf("Case %d", id),
+			CategoryName:  "Functional",
+			Priority:      "High",
+			VersionNumber: 1,
+		})
+		added++
+	}
+	return added, nil
+}
+
+func (m *memProjectRepo) RemoveTestCase(_ context.Context, projectID, testCaseID int64, actor *auth.SessionUser) error {
+	_, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return projects.ErrForbidden
+	}
+	if m.testCases == nil {
+		return nil
+	}
+	var kept []projects.ProjectTestCase
+	for _, tc := range m.testCases[projectID] {
+		if tc.TestCaseID != testCaseID {
+			kept = append(kept, tc)
+		}
+	}
+	m.testCases[projectID] = kept
+	return nil
+}
+
 type memExecutionRepo struct {
 	instances []executions.Instance
 	cases     map[int64][]executions.InstanceCase
@@ -243,6 +310,12 @@ type memExecutionRepo struct {
 
 func (m *memExecutionRepo) List(_ context.Context, _ *auth.SessionUser, _ executions.ListFilter) ([]executions.Instance, error) {
 	return m.instances, nil
+}
+func (m *memExecutionRepo) ListCategories(_ context.Context) ([]executions.CategoryOption, error) {
+	return []executions.CategoryOption{
+		{ID: 1, Name: "Functional"},
+		{ID: 2, Name: "Unit"},
+	}, nil
 }
 func (m *memExecutionRepo) GetDetail(_ context.Context, instanceID int64, actor *auth.SessionUser) (executions.Instance, []executions.InstanceCase, executions.InstanceDashboard, string, error) {
 	for _, inst := range m.instances {
@@ -291,6 +364,34 @@ func (m *memExecutionRepo) CreateInstance(_ context.Context, in executions.Creat
 		Status: "Not started",
 	}
 	m.instances = append(m.instances, inst)
+	if m.projRepo != nil && m.projRepo.testCases != nil {
+		allowedCat := make(map[string]bool)
+		for _, cid := range in.CategoryIDs {
+			switch cid {
+			case 1:
+				allowedCat["Functional"] = true
+			case 2:
+				allowedCat["Unit"] = true
+			}
+		}
+		for _, ptc := range m.projRepo.testCases[in.ProjectID] {
+			if len(in.CategoryIDs) > 0 && !allowedCat[ptc.CategoryName] {
+				continue
+			}
+			m.cases[id] = append(m.cases[id], executions.InstanceCase{
+				ID:            int64(len(m.cases[id]) + 100),
+				InstanceID:    id,
+				TestCaseID:    ptc.TestCaseID,
+				TestCaseCode:  ptc.Code,
+				VersionID:     ptc.TestCaseID,
+				VersionNumber: ptc.VersionNumber,
+				Title:         ptc.Title,
+				Priority:      ptc.Priority,
+				CategoryName:  ptc.CategoryName,
+				LatestStatus:  "Not run",
+			})
+		}
+	}
 	return inst, nil
 }
 func (m *memExecutionRepo) UpdateInstance(_ context.Context, instanceID int64, in executions.UpdateInstanceInput, actor *auth.SessionUser) (executions.Instance, error) {
@@ -1477,5 +1578,122 @@ func TestExcelImportPermissionsAndValidation(t *testing.T) {
 	router.ServeHTTP(recBad, reqBad)
 	if recBad.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 for non-.xlsx upload, got %d", recBad.Code)
+	}
+}
+
+func TestProjectTestCasesAutoPopulateInstance(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// 0. Create a library test case and verify GET /projects/1 renders the modal cleanly.
+	libForm := url.Values{
+		"csrf_token":      {"admin-csrf"},
+		"category_id":     {"1"},
+		"title":           {"Verify login flow"},
+		"priority":        {"High"},
+		"status":          {"Active"},
+		"steps":           {"1. Open login\n2. Submit"},
+		"expected_result": {"User is signed in"},
+	}
+	reqLib := httptest.NewRequest(http.MethodPost, "/library", strings.NewReader(libForm.Encode()))
+	reqLib.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLib.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recLib := httptest.NewRecorder()
+	router.ServeHTTP(recLib, reqLib)
+	if recLib.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 creating library case, got %d", recLib.Code)
+	}
+
+	reqProj := httptest.NewRequest(http.MethodGet, "/projects/1", nil)
+	reqProj.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recProj := httptest.NewRecorder()
+	router.ServeHTTP(recProj, reqProj)
+	if recProj.Code != http.StatusOK || !strings.Contains(recProj.Body.String(), "TC-2048") {
+		t.Fatalf("expected 200 on GET /projects/1 with library case modal, got %d", recProj.Code)
+	}
+
+	// 1. Select test case 1 for project 1.
+	form := url.Values{
+		"csrf_token":    {"admin-csrf"},
+		"test_case_ids": {"1"},
+	}
+	reqAdd := httptest.NewRequest(http.MethodPost, "/projects/1/test-cases", strings.NewReader(form.Encode()))
+	reqAdd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqAdd.Header.Set("HX-Request", "true")
+	reqAdd.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recAdd := httptest.NewRecorder()
+	router.ServeHTTP(recAdd, reqAdd)
+	if recAdd.Code != http.StatusOK || !strings.Contains(recAdd.Body.String(), "TC-1") {
+		t.Fatalf("expected 200 with TC-1 assigned to project, got %d", recAdd.Code)
+	}
+
+	// 2. Create a new testing instance for project 1.
+	instForm := url.Values{
+		"csrf_token":    {"admin-csrf"},
+		"project_id":    {"1"},
+		"name":          {"Sprint 2 Smoke"},
+		"build_version": {"1.1.0-rc.1"},
+		"environment":   {"Staging"},
+	}
+	reqInst := httptest.NewRequest(http.MethodPost, "/executions", strings.NewReader(instForm.Encode()))
+	reqInst.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqInst.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recInst := httptest.NewRecorder()
+	router.ServeHTTP(recInst, reqInst)
+	if recInst.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 redirect after creating instance, got %d", recInst.Code)
+	}
+	loc := recInst.Header().Get("Location")
+	if !strings.HasPrefix(loc, "/executions/") {
+		t.Fatalf("unexpected redirect location %q", loc)
+	}
+
+	// 3. Open the new instance and verify TC-1 is present in plain Not run state.
+	reqShow := httptest.NewRequest(http.MethodGet, loc, nil)
+	reqShow.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recShow := httptest.NewRecorder()
+	router.ServeHTTP(recShow, reqShow)
+	if recShow.Code != http.StatusOK {
+		t.Fatalf("expected 200 on %s, got %d", loc, recShow.Code)
+	}
+	body := recShow.Body.String()
+	if !strings.Contains(body, "TC-1") || !strings.Contains(body, "Not run") {
+		t.Fatalf("expected new instance to auto-populate TC-1 in Not run state")
+	}
+
+	// 3b. Create a category-filtered instance (Unit only -> category_ids=2), which should NOT include Functional TC-1.
+	unitForm := url.Values{
+		"csrf_token":    {"admin-csrf"},
+		"project_id":    {"1"},
+		"name":          {"Unit Only Cycle"},
+		"build_version": {"1.1.0-rc.2"},
+		"environment":   {"CI"},
+		"category_ids":  {"2"},
+	}
+	reqUnit := httptest.NewRequest(http.MethodPost, "/executions", strings.NewReader(unitForm.Encode()))
+	reqUnit.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUnit.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recUnit := httptest.NewRecorder()
+	router.ServeHTTP(recUnit, reqUnit)
+	if recUnit.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 redirect creating unit-only instance, got %d", recUnit.Code)
+	}
+	reqUnitShow := httptest.NewRequest(http.MethodGet, recUnit.Header().Get("Location"), nil)
+	reqUnitShow.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recUnitShow := httptest.NewRecorder()
+	router.ServeHTTP(recUnitShow, reqUnitShow)
+	if recUnitShow.Code != http.StatusOK || strings.Contains(recUnitShow.Body.String(), "TC-1") {
+		t.Fatalf("expected unit-only instance to exclude Functional TC-1")
+	}
+
+	// 4. Remove TC-1 from project 1.
+	remForm := url.Values{"csrf_token": {"admin-csrf"}}
+	reqRem := httptest.NewRequest(http.MethodPost, "/projects/1/test-cases/1/remove", strings.NewReader(remForm.Encode()))
+	reqRem.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqRem.Header.Set("HX-Request", "true")
+	reqRem.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recRem := httptest.NewRecorder()
+	router.ServeHTTP(recRem, reqRem)
+	if recRem.Code != http.StatusOK {
+		t.Fatalf("expected 200 removing test case from project, got %d", recRem.Code)
 	}
 }

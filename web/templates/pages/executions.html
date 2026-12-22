@@ -120,6 +120,20 @@
               {{end}}
             </select>
           </div>
+          {{if .Categories}}
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Categories to test</label>
+            <p class="mb-1" style="font-size:11px;color:var(--muted-foreground);">Leave unchecked to include all project test cases, or pick specific categories.</p>
+            <div class="d-flex flex-wrap gap-2 p-2 border rounded" style="max-height:110px;overflow-y:auto;background:var(--muted);">
+              {{range .Categories}}
+              <label class="d-inline-flex align-items-center gap-1 px-2 py-1 rounded bg-white border" style="font-size:11px;cursor:pointer;">
+                <input type="checkbox" name="category_ids" value="{{.ID}}" />
+                <span>{{.Name}}</span>
+              </label>
+              {{end}}
+            </div>
+          </div>
+          {{end}}
           <div>
             <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
             <textarea name="description" rows="2" placeholder="Scope and goals of this testing cycle" class="form-control form-control-sm"></textarea>

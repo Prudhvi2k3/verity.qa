@@ -176,6 +176,13 @@ type CreateInstanceInput struct {
 	CycleLabel   string
 	OwnerID      int64
 	TargetDate   *time.Time
+	CategoryIDs  []int64
+}
+
+// CategoryOption represents a test category available when creating an instance.
+type CategoryOption struct {
+	ID   int64
+	Name string
 }
 
 // UpdateInstanceInput holds fields to edit an existing testing instance.
@@ -207,6 +214,7 @@ type NewEvidenceInput struct {
 // Repository defines persistence operations for testing instances, assignments, executions, and evidence.
 type Repository interface {
 	List(ctx context.Context, actor *auth.SessionUser, f ListFilter) ([]Instance, error)
+	ListCategories(ctx context.Context) ([]CategoryOption, error)
 	GetDetail(ctx context.Context, instanceID int64, actor *auth.SessionUser) (Instance, []InstanceCase, InstanceDashboard, string, error)
 	SearchLibraryCases(ctx context.Context, instanceID int64, query string) ([]LibraryCaseOption, error)
 	CreateInstance(ctx context.Context, in CreateInstanceInput, actor *auth.SessionUser) (Instance, error)
@@ -253,6 +261,25 @@ func CanExecuteCase(actor *auth.SessionUser, projectRole string, assigneeID *int
 		return true
 	}
 	return false
+}
+
+// ListCategories returns all test categories ordered by name.
+func (s *Store) ListCategories(ctx context.Context) ([]CategoryOption, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, name FROM test_categories ORDER BY name ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("listing categories: %w", err)
+	}
+	defer rows.Close()
+
+	var out []CategoryOption
+	for rows.Next() {
+		var c CategoryOption
+		if err := rows.Scan(&c.ID, &c.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // List returns testing instances across projects visible to actor.
@@ -533,6 +560,26 @@ func (s *Store) CreateInstance(ctx context.Context, in CreateInstanceInput, acto
 	).Scan(&id)
 	if err != nil {
 		return Instance{}, fmt.Errorf("inserting testing instance: %w", err)
+	}
+
+	// Auto-populate the new testing instance with all test cases selected for this project
+	// (optionally filtered by selected categories) in the plain (Not run) state, pinned to each test case's current version.
+	var catFilter []int64
+	if len(in.CategoryIDs) > 0 {
+		catFilter = in.CategoryIDs
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO test_instance_cases (testing_instance_id, test_case_id, test_case_version_id, display_order)
+		SELECT $1, tc.id, v.id, ROW_NUMBER() OVER (ORDER BY tc.code ASC)
+		FROM project_test_cases ptc
+		JOIN test_cases tc ON tc.id = ptc.test_case_id
+		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+		WHERE ptc.project_id = $2
+		  AND tc.status <> 'Archived'
+		  AND ($3::bigint[] IS NULL OR tc.category_id = ANY($3::bigint[]))
+		ON CONFLICT (testing_instance_id, test_case_id) DO NOTHING
+	`, id, in.ProjectID, catFilter); err != nil {
+		return Instance{}, fmt.Errorf("populating project test cases into instance: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx,

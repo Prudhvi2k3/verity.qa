@@ -70,6 +70,17 @@ type AuditEntry struct {
 	CreatedAt time.Time
 }
 
+// ProjectTestCase represents a reusable library test case assigned to a project's test suite.
+type ProjectTestCase struct {
+	TestCaseID    int64
+	Code          string
+	Title         string
+	CategoryName  string
+	Priority      string
+	VersionNumber int
+	AddedAt       time.Time
+}
+
 // CreateInput holds fields for creating a project.
 type CreateInput struct {
 	Code        string
@@ -97,6 +108,9 @@ type Repository interface {
 	Restore(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error)
 	UpsertMember(ctx context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error
 	RemoveMember(ctx context.Context, projectID, userID int64, actor *auth.SessionUser) error
+	ListTestCases(ctx context.Context, projectID int64, actor *auth.SessionUser) ([]ProjectTestCase, error)
+	AddTestCases(ctx context.Context, projectID int64, testCaseIDs []int64, actor *auth.SessionUser) (int, error)
+	RemoveTestCase(ctx context.Context, projectID, testCaseID int64, actor *auth.SessionUser) error
 }
 
 // Store implements Repository backed by PostgreSQL.
@@ -552,6 +566,120 @@ func (s *Store) UpsertMember(ctx context.Context, projectID, userID int64, proje
 		actor.ID, projectID, userID, fmt.Sprintf("Assigned user #%d as %s", userID, projectRole),
 	); err != nil {
 		return fmt.Errorf("recording member audit log: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+// ListTestCases returns reusable test cases assigned to this project.
+func (s *Store) ListTestCases(ctx context.Context, projectID int64, actor *auth.SessionUser) ([]ProjectTestCase, error) {
+	var ownerID int64
+	if err := s.pool.QueryRow(ctx, `SELECT owner_id FROM projects WHERE id = $1`, projectID).Scan(&ownerID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrProjectNotFound
+		}
+		return nil, err
+	}
+	if _, err := s.resolveAccess(ctx, projectID, ownerID, actor); err != nil {
+		return nil, err
+	}
+
+	const sql = `
+		SELECT tc.id, tc.code, v.title, cat.name, tc.priority, tc.current_version_number, ptc.added_at
+		FROM project_test_cases ptc
+		JOIN test_cases tc ON tc.id = ptc.test_case_id
+		JOIN test_categories cat ON cat.id = tc.category_id
+		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+		WHERE ptc.project_id = $1 AND tc.status <> 'Archived'
+		ORDER BY tc.code ASC
+	`
+	rows, err := s.pool.Query(ctx, sql, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("listing project test cases: %w", err)
+	}
+	defer rows.Close()
+
+	var out []ProjectTestCase
+	for rows.Next() {
+		var ptc ProjectTestCase
+		if err := rows.Scan(&ptc.TestCaseID, &ptc.Code, &ptc.Title, &ptc.CategoryName, &ptc.Priority, &ptc.VersionNumber, &ptc.AddedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, ptc)
+	}
+	return out, rows.Err()
+}
+
+// AddTestCases assigns reusable library test cases to a project's suite.
+func (s *Store) AddTestCases(ctx context.Context, projectID int64, testCaseIDs []int64, actor *auth.SessionUser) (int, error) {
+	if _, err := s.checkManagePermission(ctx, projectID, actor); err != nil {
+		return 0, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	added := 0
+	for _, tcID := range testCaseIDs {
+		if tcID <= 0 {
+			continue
+		}
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO project_test_cases (project_id, test_case_id, added_by)
+			 SELECT $1, id, $3 FROM test_cases WHERE id = $2 AND status <> 'Archived'
+			 ON CONFLICT (project_id, test_case_id) DO NOTHING`,
+			projectID, tcID, actor.ID,
+		)
+		if err != nil {
+			return 0, err
+		}
+		added += int(tag.RowsAffected())
+	}
+
+	if added > 0 {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+			 VALUES ($1, $2, 'project', $2, 'assigned_test_cases', $3)`,
+			actor.ID, projectID, fmt.Sprintf("Added %d test case(s) to project suite", added),
+		); err != nil {
+			return 0, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return added, nil
+}
+
+// RemoveTestCase removes a test case from the project's suite (existing instances keep their pinned copy).
+func (s *Store) RemoveTestCase(ctx context.Context, projectID, testCaseID int64, actor *auth.SessionUser) error {
+	if _, err := s.checkManagePermission(ctx, projectID, actor); err != nil {
+		return err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM project_test_cases WHERE project_id = $1 AND test_case_id = $2`,
+		projectID, testCaseID,
+	); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+		 VALUES ($1, $2, 'project', $2, 'removed_test_case', $3)`,
+		actor.ID, projectID, fmt.Sprintf("Removed test case #%d from project suite", testCaseID),
+	); err != nil {
+		return err
 	}
 
 	return tx.Commit(ctx)
