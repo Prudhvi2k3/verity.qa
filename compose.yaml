@@ -1,0 +1,51 @@
+services:
+  app:
+    build:
+      context: .
+    restart: unless-stopped
+    environment:
+      PORT: "${PORT:-8080}"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: "${DB_NAME:-qa_management}"
+      DB_USER: "${DB_USER:-postgres}"
+      DB_PASSWORD: "${DB_PASSWORD:-postgres}"
+      DB_SSLMODE: "${DB_SSLMODE:-disable}"
+      UPLOAD_DIR: /app/uploads/evidence
+      DEFAULT_ADMIN_EMAIL: "${DEFAULT_ADMIN_EMAIL:-admin@verity.local}"
+      DEFAULT_ADMIN_NAME: "${DEFAULT_ADMIN_NAME:-Verity Admin}"
+      DEFAULT_ADMIN_PASSWORD: "${DEFAULT_ADMIN_PASSWORD:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    volumes:
+      - uploads:/app/uploads/evidence
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:$${PORT:-8080}/ready >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${DB_NAME:-qa_management}"
+      POSTGRES_USER: "${DB_USER:-postgres}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-postgres}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  postgres-data:
+  uploads:
