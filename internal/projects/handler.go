@@ -36,6 +36,7 @@ type DetailPageData struct {
 	TestCases    []ProjectTestCase
 	AssignedMap  map[int64]bool
 	LibraryCases []library.TestCase
+	Categories   []library.Category
 	AuditLogs    []AuditEntry
 	AllUsers     []users.User
 	Statuses     []string
@@ -422,9 +423,11 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 		assignedMap[tc.TestCaseID] = true
 	}
 	var libCases []library.TestCase
+	var categories []library.Category
 	if h.libraryRepo != nil {
 		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{Page: 1, PageSize: 100, SortBy: "name"})
 		libCases = res.Items
+		categories, _ = h.libraryRepo.ListCategories(r.Context())
 	}
 
 	data := DetailPageData{
@@ -434,6 +437,7 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 		TestCases:    projCases,
 		AssignedMap:  assignedMap,
 		LibraryCases: libCases,
+		Categories:   categories,
 		AuditLogs:    logs,
 		AllUsers:     allUsers,
 		Statuses:     ValidStatuses,

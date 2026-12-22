@@ -69,9 +69,10 @@
 </div>
 
 <!-- Project-wise Summary -->
-<div class="v-table-wrap mb-3">
-  <div class="border-bottom px-3 py-2">
+<div class="v-table-wrap mb-3" data-filter-scope>
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 border-bottom px-3 py-2">
     <span class="fw-semibold" style="font-size:12px;">Project-wise testing summary</span>
+    <input type="search" data-filter-search placeholder="Filter projects..." class="form-control form-control-sm" style="height:28px;width:180px;font-size:11px;" />
   </div>
   <div class="table-responsive">
     <table class="v-table">
@@ -115,9 +116,19 @@
 </div>
 
 <!-- Testing Instance Summary -->
-<div class="v-table-wrap mb-3">
-  <div class="border-bottom px-3 py-2">
+<div class="v-table-wrap mb-3" data-filter-scope>
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 border-bottom px-3 py-2">
     <span class="fw-semibold" style="font-size:12px;">Testing instance execution summary</span>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <input type="search" data-filter-search placeholder="Filter instances..." class="form-control form-control-sm" style="height:28px;width:180px;font-size:11px;" />
+      <select data-filter-col="3" class="v-filter-select" style="height:28px;font-size:11px;" aria-label="Filter by status">
+        <option value="">All statuses</option>
+        <option value="Not started">Not started</option>
+        <option value="In progress">In progress</option>
+        <option value="Paused">Paused</option>
+        <option value="Completed">Completed</option>
+      </select>
+    </div>
   </div>
   <div class="table-responsive">
     <table class="v-table">

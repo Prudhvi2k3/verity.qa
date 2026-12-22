@@ -38,6 +38,7 @@ type DetailPageData struct {
 	Cases       []InstanceCase
 	Dashboard   InstanceDashboard
 	LibraryOpts []LibraryCaseOption
+	Categories  []CategoryOption
 	AllUsers    []users.User
 	UserRole    string
 	CanManage   bool
@@ -54,6 +55,10 @@ type CaseRunPageData struct {
 	ExecStatues []string
 	UserRole    string
 	CanExecute  bool
+	PrevCase    *InstanceCase
+	NextCase    *InstanceCase
+	CaseIndex   int
+	TotalCases  int
 	Notice      string
 	Error       string
 }
@@ -522,6 +527,7 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 	}
 	opts, _ := h.repo.SearchLibraryCases(r.Context(), id, "")
 	allUsers, _ := h.userRepo.ListActive(r.Context())
+	categories, _ := h.repo.ListCategories(r.Context())
 
 	data := DetailPageData{
 		Shell:       web.ShellDataForUser(inst.Name+" | Verity QA", inst.Name, "executions", actor),
@@ -529,6 +535,7 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 		Cases:       cases,
 		Dashboard:   dash,
 		LibraryOpts: opts,
+		Categories:  categories,
 		AllUsers:    allUsers,
 		UserRole:    role,
 		CanManage:   CanManageInstance(actor, role),
@@ -558,6 +565,26 @@ func (h *Handler) renderCaseRun(w http.ResponseWriter, r *http.Request, actor *a
 		return
 	}
 
+	var prevCase, nextCase *InstanceCase
+	var caseIndex, totalCases int
+	if _, allCases, _, _, detailErr := h.repo.GetDetail(r.Context(), id, actor); detailErr == nil && len(allCases) > 0 {
+		totalCases = len(allCases)
+		for i := range allCases {
+			if allCases[i].ID == caseItemID {
+				caseIndex = i + 1
+				if i > 0 {
+					c := allCases[i-1]
+					prevCase = &c
+				}
+				if i+1 < len(allCases) {
+					c := allCases[i+1]
+					nextCase = &c
+				}
+				break
+			}
+		}
+	}
+
 	data := CaseRunPageData{
 		Shell:       web.ShellDataForUser(caseItem.TestCaseCode+" · "+inst.Name, caseItem.TestCaseCode, "executions", actor),
 		Instance:    inst,
@@ -566,6 +593,10 @@ func (h *Handler) renderCaseRun(w http.ResponseWriter, r *http.Request, actor *a
 		ExecStatues: ValidExecutionStatus,
 		UserRole:    role,
 		CanExecute:  CanExecuteCase(actor, role, caseItem.AssigneeID),
+		PrevCase:    prevCase,
+		NextCase:    nextCase,
+		CaseIndex:   caseIndex,
+		TotalCases:  totalCases,
 		Notice:      notice,
 		Error:       errMsg,
 	}

@@ -1697,3 +1697,56 @@ func TestProjectTestCasesAutoPopulateInstance(t *testing.T) {
 		t.Fatalf("expected 200 removing test case from project, got %d", recRem.Code)
 	}
 }
+
+func TestExecutionCasePrevNextNavigation(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// Assign two test cases to project 1, then create an instance.
+	addForm := url.Values{
+		"csrf_token":    {"admin-csrf"},
+		"test_case_ids": {"1", "2"},
+	}
+	reqAdd := httptest.NewRequest(http.MethodPost, "/projects/1/test-cases", strings.NewReader(addForm.Encode()))
+	reqAdd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqAdd.Header.Set("HX-Request", "true")
+	reqAdd.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recAdd := httptest.NewRecorder()
+	router.ServeHTTP(recAdd, reqAdd)
+	if recAdd.Code != http.StatusOK {
+		t.Fatalf("expected 200 adding project cases, got %d", recAdd.Code)
+	}
+
+	instForm := url.Values{
+		"csrf_token":  {"admin-csrf"},
+		"project_id":  {"1"},
+		"name":        {"Nav Cycle"},
+		"environment": {"Staging"},
+	}
+	reqInst := httptest.NewRequest(http.MethodPost, "/executions", strings.NewReader(instForm.Encode()))
+	reqInst.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqInst.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recInst := httptest.NewRecorder()
+	router.ServeHTTP(recInst, reqInst)
+	if recInst.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 creating instance, got %d", recInst.Code)
+	}
+	instURL := recInst.Header().Get("Location")
+
+	// First case (ID 100 in memExecutionRepo) should show Next link to 101.
+	reqFirst := httptest.NewRequest(http.MethodGet, instURL+"/cases/100", nil)
+	reqFirst.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recFirst := httptest.NewRecorder()
+	router.ServeHTTP(recFirst, reqFirst)
+	if recFirst.Code != http.StatusOK || !strings.Contains(recFirst.Body.String(), "next-case-link") || !strings.Contains(recFirst.Body.String(), instURL+"/cases/101") {
+		t.Fatalf("expected next-case-link to %s/cases/101 on first case, got %d", instURL, recFirst.Code)
+	}
+
+	// Second case (ID 101) should show Prev link to 100.
+	reqSecond := httptest.NewRequest(http.MethodGet, instURL+"/cases/101", nil)
+	reqSecond.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recSecond := httptest.NewRecorder()
+	router.ServeHTTP(recSecond, reqSecond)
+	if recSecond.Code != http.StatusOK || !strings.Contains(recSecond.Body.String(), "prev-case-link") || !strings.Contains(recSecond.Body.String(), instURL+"/cases/100") {
+		t.Fatalf("expected prev-case-link to %s/cases/100 on second case, got %d", instURL, recSecond.Code)
+	}
+}
