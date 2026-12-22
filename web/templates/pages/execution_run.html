@@ -5,14 +5,56 @@
 {{end}}
 
 {{define "execution_run_content"}}
-<div class="mb-3 d-flex align-items-center justify-content-between">
+<div class="mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
   <a href="/executions/{{.Instance.ID}}" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
     {{template "icon" "arrow-left"}} Back to {{.Instance.Name}}
   </a>
-  <span style="font-size:11px;color:var(--muted-foreground);">
-    Pinned revision: <strong style="color:var(--foreground);">v{{.CaseItem.VersionNumber}}</strong>
-    · Total runs: <strong style="color:var(--foreground);">{{.CaseItem.ExecutionCount}}</strong>
-  </span>
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <span style="font-size:11px;color:var(--muted-foreground);">
+      {{if gt .TotalCases 0}}Test <strong style="color:var(--foreground);">{{.CaseIndex}}</strong> of <strong style="color:var(--foreground);">{{.TotalCases}}</strong> · {{end}}
+      Pinned: <strong style="color:var(--foreground);">v{{.CaseItem.VersionNumber}}</strong>
+      · Runs: <strong style="color:var(--foreground);">{{.CaseItem.ExecutionCount}}</strong>
+    </span>
+    {{if gt .TotalCases 1}}
+    <div class="d-inline-flex align-items-center gap-1 ms-1" title="Use Left/Right arrow keys (or K/J) to switch tests">
+      {{if .PrevCase}}
+      <a id="prev-case-link"
+         href="/executions/{{.Instance.ID}}/cases/{{.PrevCase.ID}}"
+         hx-get="/executions/{{.Instance.ID}}/cases/{{.PrevCase.ID}}"
+         hx-target="#execution-run-content"
+         hx-swap="innerHTML"
+         hx-push-url="true"
+         class="v-btn-outline-sm"
+         style="height:28px;padding:0 8px;font-size:11px;"
+         title="Previous test case (← or K)">
+        {{template "icon" "arrow-left"}} {{.PrevCase.TestCaseCode}}
+      </a>
+      {{else}}
+      <span class="v-btn-outline-sm" style="height:28px;padding:0 8px;font-size:11px;opacity:0.45;pointer-events:none;">
+        {{template "icon" "arrow-left"}} Prev
+      </span>
+      {{end}}
+      {{if .NextCase}}
+      <a id="next-case-link"
+         href="/executions/{{.Instance.ID}}/cases/{{.NextCase.ID}}"
+         hx-get="/executions/{{.Instance.ID}}/cases/{{.NextCase.ID}}"
+         hx-target="#execution-run-content"
+         hx-swap="innerHTML"
+         hx-push-url="true"
+         class="v-btn-outline-sm"
+         style="height:28px;padding:0 8px;font-size:11px;"
+         title="Next test case (→ or J)">
+        {{.NextCase.TestCaseCode}} {{template "icon" "arrow-right"}}
+      </a>
+      {{else}}
+      <span class="v-btn-outline-sm" style="height:28px;padding:0 8px;font-size:11px;opacity:0.45;pointer-events:none;">
+        Next {{template "icon" "arrow-right"}}
+      </span>
+      {{end}}
+      <span class="d-none d-md-inline" style="font-size:10px;color:var(--muted-foreground);">← / →</span>
+    </div>
+    {{end}}
+  </div>
 </div>
 
 <div class="v-page-header">
@@ -163,4 +205,23 @@
     {{end}}
   </div>
 </section>
+<script>
+  if (!window.__verityCaseNavBound) {
+    window.__verityCaseNavBound = true;
+    document.addEventListener("keydown", function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) {
+        return;
+      }
+      if (e.key === "ArrowLeft" || e.key === "k" || e.key === "K") {
+        var prev = document.getElementById("prev-case-link");
+        if (prev) { e.preventDefault(); prev.click(); }
+      } else if (e.key === "ArrowRight" || e.key === "j" || e.key === "J") {
+        var next = document.getElementById("next-case-link");
+        if (next) { e.preventDefault(); next.click(); }
+      }
+    });
+  }
+</script>
 {{end}}

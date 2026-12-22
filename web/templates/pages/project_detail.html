@@ -118,17 +118,35 @@
 </div>
 
 <!-- Project Test Cases Suite -->
-<section class="v-panel mt-3">
-  <div class="v-panel-header">
+<section class="v-panel mt-3" data-filter-scope>
+  <div class="v-panel-header flex-wrap gap-2">
     <div>
       <h2 class="v-panel-title">Project test cases ({{len .TestCases}})</h2>
       <p class="v-panel-subtitle">Selected from the Test Case Library. Every new testing instance starts with all of these in the Not run state.</p>
     </div>
-    {{if .CanManage}}
-    <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#addProjectCasesModal">
-      {{template "icon" "plus"}} Select test cases
-    </button>
-    {{end}}
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <input type="search" data-filter-search placeholder="Filter project test cases..." class="form-control form-control-sm" style="height:30px;width:190px;font-size:11px;" />
+      {{if .Categories}}
+      <select data-filter-col="1" class="v-filter-select" style="height:30px;font-size:11px;" aria-label="Filter by category">
+        <option value="">All categories</option>
+        {{range .Categories}}
+        <option value="{{.Name}}">{{.Name}}</option>
+        {{end}}
+      </select>
+      {{end}}
+      <select data-filter-col="2" class="v-filter-select" style="height:30px;font-size:11px;" aria-label="Filter by priority">
+        <option value="">All priorities</option>
+        <option value="Critical">Critical</option>
+        <option value="High">High</option>
+        <option value="Medium">Medium</option>
+        <option value="Low">Low</option>
+      </select>
+      {{if .CanManage}}
+      <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#addProjectCasesModal">
+        {{template "icon" "plus"}} Select test cases
+      </button>
+      {{end}}
+    </div>
   </div>
   <div class="table-responsive">
     <table class="v-table">
@@ -285,11 +303,25 @@
         </div>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
-      <form hx-post="/projects/{{.Project.ID}}/test-cases" hx-target="#project-detail-content" hx-swap="innerHTML">
+      <form hx-post="/projects/{{.Project.ID}}/test-cases" hx-target="#project-detail-content" hx-swap="innerHTML" data-filter-scope>
         <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="px-3 py-2 border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2" style="background:var(--muted);">
+          <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+            <input type="search" data-filter-search placeholder="Search library cases by code, title, category..." class="form-control form-control-sm" style="height:30px;font-size:12px;max-width:300px;" />
+            {{if .Categories}}
+            <select data-filter-col="all" class="v-filter-select" style="height:30px;font-size:11px;" aria-label="Filter by category">
+              <option value="">All categories</option>
+              {{range .Categories}}
+              <option value="{{.Name}}">{{.Name}}</option>
+              {{end}}
+            </select>
+            {{end}}
+          </div>
+          <span data-filter-count style="font-size:11px;color:var(--muted-foreground);white-space:nowrap;"></span>
+        </div>
         <div class="modal-body" style="max-height:360px;overflow-y:auto;">
           {{range .LibraryCases}}
-          <label class="d-flex align-items-center gap-2 py-2 border-bottom" style="font-size:12px;cursor:pointer;">
+          <label data-filter-item class="d-flex align-items-center gap-2 py-2 border-bottom" style="font-size:12px;cursor:pointer;">
             <input type="checkbox" name="test_case_ids" value="{{.ID}}" {{if index $.AssignedMap .ID}}checked disabled{{end}} />
             <div class="min-w-0 flex-grow-1">
               <span class="fw-semibold">{{.Code}}</span> · <span>{{.Title}}</span>

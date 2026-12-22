@@ -35,10 +35,30 @@
 {{if .Notice}}<div role="status" class="v-notice-pass mb-3"><span>{{.Notice}}</span></div>{{end}}
 {{if .Error}}<div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>{{end}}
 
-<div class="v-table-wrap">
-  <div class="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
-    <span class="fw-semibold" style="font-size:12px;">Linked test cases ({{len .LinkedCases}})</span>
-    <span style="font-size:11px;color:var(--muted-foreground);">Coverage: <strong>{{.Requirement.CoverageLabel}}</strong></span>
+<div class="v-table-wrap" data-filter-scope>
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 border-bottom px-3 py-2">
+    <div class="d-flex align-items-center gap-2">
+      <span class="fw-semibold" style="font-size:12px;">Linked test cases ({{len .LinkedCases}})</span>
+      <span style="font-size:11px;color:var(--muted-foreground);">· Coverage: <strong>{{.Requirement.CoverageLabel}}</strong></span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <input type="search" data-filter-search placeholder="Filter linked cases..." class="form-control form-control-sm" style="height:28px;width:180px;font-size:11px;" />
+      <select data-filter-col="1" class="v-filter-select" style="height:28px;font-size:11px;" aria-label="Filter by priority">
+        <option value="">All priorities</option>
+        <option value="Critical">Critical</option>
+        <option value="High">High</option>
+        <option value="Medium">Medium</option>
+        <option value="Low">Low</option>
+      </select>
+      <select data-filter-col="3" class="v-filter-select" style="height:28px;font-size:11px;" aria-label="Filter by execution status">
+        <option value="">All results</option>
+        <option value="Not run">Not run</option>
+        <option value="In progress">In progress</option>
+        <option value="Passed">Passed</option>
+        <option value="Failed">Failed</option>
+        <option value="Blocked">Blocked</option>
+      </select>
+    </div>
   </div>
   <div class="table-responsive">
     <table class="v-table">
