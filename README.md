@@ -103,6 +103,23 @@ application/
 
    Open `http://localhost:8080` in your browser.
 
+## Running with Docker Compose
+
+Docker and the Docker Compose plugin are required. From the repository root:
+
+1. Copy `.env.example` to `.env` and set `DB_PASSWORD` to a strong password. The Compose defaults are intended only for local development.
+2. Build and start the application and PostgreSQL:
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+3. Open `http://localhost:8080`. The app waits for PostgreSQL, applies migrations on startup, and initializes the starter workspace.
+
+To see the generated administrator password when `DEFAULT_ADMIN_PASSWORD` is unset, run `docker compose logs app`. Set `DEFAULT_ADMIN_PASSWORD` in `.env` to choose one explicitly.
+
+Evidence uploads and PostgreSQL data are stored in named volumes and survive container recreation. Stop the services with `docker compose down`; remove the stored data as well only when intentionally resetting the local environment with `docker compose down -v`.
+
 ## Operational Endpoints
 
 - `GET /health` — Application liveness check (`200 OK`)
