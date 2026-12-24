@@ -25,6 +25,7 @@ type ListPageData struct {
 	Projects   []projects.Project
 	AllUsers   []users.User
 	TestCases  []library.TestCase
+	Categories []library.Category
 	FailedRuns []FailedExecutionOption
 	Severities []string
 	Priorities []string
@@ -118,8 +119,21 @@ func (h *Handler) CreateDefect(w http.ResponseWriter, r *http.Request) {
 	if eid, err := strconv.ParseInt(r.FormValue("test_execution_id"), 10, 64); err == nil && eid > 0 {
 		execPtr = &eid
 	}
-	if tcid, err := strconv.ParseInt(r.FormValue("test_case_id"), 10, 64); err == nil && tcid > 0 {
-		tcPtr = &tcid
+	var tcIDs []int64
+	seenTC := make(map[int64]bool)
+	for _, raw := range r.Form["test_case_ids"] {
+		if tcid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && tcid > 0 && !seenTC[tcid] {
+			seenTC[tcid] = true
+			tcIDs = append(tcIDs, tcid)
+		}
+	}
+	if tcid, err := strconv.ParseInt(r.FormValue("test_case_id"), 10, 64); err == nil && tcid > 0 && !seenTC[tcid] {
+		seenTC[tcid] = true
+		tcIDs = append(tcIDs, tcid)
+	}
+	if len(tcIDs) > 0 {
+		first := tcIDs[0]
+		tcPtr = &first
 	}
 	if aid, err := strconv.ParseInt(r.FormValue("assignee_id"), 10, 64); err == nil && aid > 0 {
 		assigneePtr = &aid
@@ -129,6 +143,7 @@ func (h *Handler) CreateDefect(w http.ResponseWriter, r *http.Request) {
 		ProjectID:         projID,
 		TestExecutionID:   execPtr,
 		TestCaseID:        tcPtr,
+		TestCaseIDs:       tcIDs,
 		Title:             strings.TrimSpace(r.FormValue("title")),
 		Description:       strings.TrimSpace(r.FormValue("description")),
 		ExpectedBehavior:  strings.TrimSpace(r.FormValue("expected_behavior")),
@@ -143,6 +158,67 @@ func (h *Handler) CreateDefect(w http.ResponseWriter, r *http.Request) {
 	if input.ProjectID <= 0 || input.Title == "" {
 		h.renderListError(w, r, actor, http.StatusUnprocessableEntity, "Project and defect title are required.")
 		return
+	}
+
+	// If no existing test case is selected, require creating a new one in the Test Case Library.
+	if input.TestCaseID == nil {
+		newTCTitle := strings.TrimSpace(r.FormValue("new_test_case_title"))
+		if newTCTitle == "" {
+			h.renderListError(w, r, actor, http.StatusUnprocessableEntity, "Select an existing test case or provide a new test case title to add to the Test Case Library.")
+			return
+		}
+		if h.libraryRepo != nil {
+			catID, _ := strconv.ParseInt(r.FormValue("new_test_case_category_id"), 10, 64)
+			if catID <= 0 {
+				if cats, catErr := h.libraryRepo.ListCategories(r.Context()); catErr == nil && len(cats) > 0 {
+					catID = cats[0].ID
+				}
+			}
+			tcPriority := strings.TrimSpace(r.FormValue("new_test_case_priority"))
+			if tcPriority == "" {
+				tcPriority = "Medium"
+			}
+			steps := input.ReproductionSteps
+			if len(steps) == 0 {
+				steps = []string{"Reproduce: " + input.Title}
+			}
+			exp := input.ExpectedBehavior
+			if exp == "" {
+				exp = "System behaves as expected without defect."
+			}
+			var tcProjPtr *int64
+			scope := strings.TrimSpace(r.FormValue("new_test_case_scope"))
+			if scope == "private" {
+				tcProjPtr = &input.ProjectID
+			} else if scope == "" && h.projectRepo != nil {
+				if proj, _, _, _, pErr := h.projectRepo.GetDetail(r.Context(), input.ProjectID, actor); pErr == nil && proj.TestCasesVisibility == "private" {
+					tcProjPtr = &input.ProjectID
+				}
+			}
+			createdTC, tcErr := h.libraryRepo.Create(r.Context(), library.CreateInput{
+				ProjectID:       tcProjPtr,
+				OriginProjectID: &input.ProjectID,
+				Title:           newTCTitle,
+				Description:    "Created from defect: " + input.Title,
+				CategoryID:     catID,
+				Priority:       tcPriority,
+				Status:         "Draft",
+				Steps:          steps,
+				ExpectedResult: exp,
+			}, actor)
+			if tcErr != nil {
+				status := http.StatusUnprocessableEntity
+				if errors.Is(tcErr, library.ErrForbidden) {
+					status = http.StatusForbidden
+				}
+				h.renderListError(w, r, actor, status, "Unable to create test case in library: "+tcErr.Error())
+				return
+			}
+			if tcProjPtr == nil && h.projectRepo != nil {
+				_, _ = h.projectRepo.AddTestCases(r.Context(), input.ProjectID, []int64{createdTC.ID}, actor)
+			}
+			input.TestCaseID = &createdTC.ID
+		}
 	}
 
 	var evInput *executions.NewEvidenceInput
@@ -263,9 +339,9 @@ func (h *Handler) AddEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, executions.MaxEvidenceBytes+1024*512)
+	r.Body = http.MaxBytesReader(w, r.Body, executions.MaxEvidenceBytes*3+1024*512)
 	if err := r.ParseMultipartForm(executions.MaxEvidenceBytes); err != nil {
-		h.renderDetail(w, r, actor, id, "", "Upload failed: file exceeds 10 MB limit or form is invalid.")
+		h.renderDetail(w, r, actor, id, "", "Upload failed: file exceeds 50 MB limit or form is invalid.")
 		return
 	}
 	if h.storage == nil {
@@ -273,37 +349,46 @@ func (h *Handler) AddEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	file, header, err := r.FormFile("evidence")
-	if err != nil {
-		h.renderDetail(w, r, actor, id, "", "Please select a file to upload.")
-		return
-	}
-	defer file.Close()
-
-	key, safeName, mime, size, err := h.storage.Save(header.Filename, file)
-	if err != nil {
-		h.renderDetail(w, r, actor, id, "", err.Error())
+	headers := r.MultipartForm.File["evidence"]
+	if len(headers) == 0 {
+		h.renderDetail(w, r, actor, id, "", "Please select one or more files to upload.")
 		return
 	}
 
-	ev := executions.NewEvidenceInput{
-		FileName:      safeName,
-		ContentType:   mime,
-		FileSizeBytes: size,
-		StorageKey:    key,
-	}
-	if err := h.repo.AddEvidence(r.Context(), id, ev, actor); err != nil {
-		h.storage.Delete(key)
-		if errors.Is(err, ErrForbidden) {
-			http.Error(w, err.Error(), http.StatusForbidden)
+	var uploadedNames []string
+	for _, header := range headers {
+		file, openErr := header.Open()
+		if openErr != nil {
+			h.renderDetail(w, r, actor, id, "", "Unable to read uploaded file.")
 			return
 		}
-		h.renderDetail(w, r, actor, id, "", err.Error())
-		return
+		key, safeName, mime, size, saveErr := h.storage.Save(header.Filename, file)
+		_ = file.Close()
+		if saveErr != nil {
+			h.renderDetail(w, r, actor, id, "", saveErr.Error())
+			return
+		}
+
+		ev := executions.NewEvidenceInput{
+			FileName:      safeName,
+			ContentType:   mime,
+			FileSizeBytes: size,
+			StorageKey:    key,
+		}
+		if err := h.repo.AddEvidence(r.Context(), id, ev, actor); err != nil {
+			h.storage.Delete(key)
+			if errors.Is(err, ErrForbidden) {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			h.renderDetail(w, r, actor, id, "", err.Error())
+			return
+		}
+		uploadedNames = append(uploadedNames, safeName)
 	}
 
 	if web.IsHTMX(r) {
-		h.renderDetail(w, r, actor, id, "Attached "+safeName+".", "")
+		h.renderDetail(w, r, actor, id, "Attached "+strings.Join(uploadedNames, ", ")+".", "")
 		return
 	}
 	http.Redirect(w, r, "/defects/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
@@ -346,8 +431,12 @@ func (h *Handler) DownloadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	disp := "attachment"
+	if r.URL.Query().Get("inline") == "1" {
+		disp = "inline"
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", ev.FileName))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disp, ev.FileName))
 	if ev.ContentType != "" {
 		w.Header().Set("Content-Type", ev.ContentType)
 	}
@@ -362,9 +451,23 @@ func (h *Handler) buildListData(r *http.Request, actor *auth.SessionUser, filter
 	projs, _ := h.projectRepo.List(r.Context(), actor, "", "", "name")
 	allUsers, _ := h.userRepo.ListActive(r.Context())
 	var tcs []library.TestCase
+	var cats []library.Category
 	if h.libraryRepo != nil {
-		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{Page: 1, PageSize: 50, SortBy: "name"})
+		var visUID int64
+		var visAdmin bool
+		if actor != nil {
+			visUID = actor.ID
+			visAdmin = actor.Role == "admin"
+		}
+		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{
+			Page:            1,
+			PageSize:        100,
+			SortBy:          "name",
+			VisibleToUserID: visUID,
+			VisibleIsAdmin:  visAdmin,
+		})
 		tcs = res.Items
+		cats, _ = h.libraryRepo.ListCategories(r.Context())
 	}
 	failedRuns, _ := h.repo.ListFailedExecutions(r.Context(), actor)
 
@@ -375,6 +478,7 @@ func (h *Handler) buildListData(r *http.Request, actor *auth.SessionUser, filter
 		Projects:   projs,
 		AllUsers:   allUsers,
 		TestCases:  tcs,
+		Categories: cats,
 		FailedRuns: failedRuns,
 		Severities: ValidSeverities,
 		Priorities: ValidPriorities,
@@ -384,6 +488,50 @@ func (h *Handler) buildListData(r *http.Request, actor *auth.SessionUser, filter
 		Notice:     notice,
 		Error:      errMsg,
 	}, nil
+}
+
+// SearchTestCases handles GET /defects/test-cases/search and returns matching <select> options for HTMX.
+func (h *Handler) SearchTestCases(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	projID, _ := strconv.ParseInt(r.URL.Query().Get("project_id"), 10, 64)
+
+	var tcs []library.TestCase
+	if h.libraryRepo != nil {
+		var visUID int64
+		var visAdmin bool
+		if actor != nil {
+			visUID = actor.ID
+			visAdmin = actor.Role == "admin"
+		}
+		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{
+			Query:           q,
+			ProjectID:       projID,
+			VisibleToUserID: visUID,
+			VisibleIsAdmin:  visAdmin,
+			Page:            1,
+			PageSize:        100,
+			SortBy:          "name",
+		})
+		tcs = res.Items
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	var b strings.Builder
+	if len(tcs) == 0 {
+		b.WriteString(`<div class="px-2 py-2 text-center" style="font-size:11px;color:var(--muted-foreground);">No matching test cases found.</div>`)
+	}
+	for _, tc := range tcs {
+		b.WriteString(`<label class="d-flex align-items-center gap-2 px-2 py-1 border-bottom" style="font-size:11px;cursor:pointer;">` +
+			`<input type="checkbox" name="test_case_ids" value="` + strconv.FormatInt(tc.ID, 10) + `" />` +
+			`<span class="text-truncate"><strong class="fw-semibold">` + htmlEscape(tc.Code) + `</strong> · ` + htmlEscape(tc.Title) + `</span></label>`)
+	}
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func htmlEscape(s string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;")
+	return r.Replace(s)
 }
 
 func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *auth.SessionUser, id int64, notice, errMsg string) {
@@ -445,6 +593,11 @@ func (h *Handler) renderListError(w http.ResponseWriter, r *http.Request, actor 
 
 func parseFilter(r *http.Request) ListFilter {
 	projID, _ := strconv.ParseInt(r.URL.Query().Get("project"), 10, 64)
+	if !r.URL.Query().Has("project") {
+		if actor, ok := auth.UserFromContext(r.Context()); ok && actor.ActiveProjectID > 0 {
+			projID = actor.ActiveProjectID
+		}
+	}
 	assigneeID, _ := strconv.ParseInt(r.URL.Query().Get("assignee"), 10, 64)
 	return ListFilter{
 		Query:      strings.TrimSpace(r.URL.Query().Get("q")),

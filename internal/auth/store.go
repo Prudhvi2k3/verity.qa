@@ -16,17 +16,29 @@ var (
 	ErrSessionNotFound    = errors.New("session not found or expired")
 )
 
+// ProjectNavOption represents an accessible project in the sidebar project selector.
+type ProjectNavOption struct {
+	ID     int64
+	Code   string
+	Name   string
+	Status string
+}
+
 // SessionUser represents the authenticated user attached to a request context.
 // It intentionally excludes password hashes.
 type SessionUser struct {
-	ID         int64
-	Email      string
-	FullName   string
-	Initials   string
-	AvatarTone string
-	Role       string
-	IsActive   bool
-	CSRFToken  string
+	ID                int64
+	Email             string
+	FullName          string
+	Initials          string
+	AvatarTone        string
+	Role              string
+	IsActive          bool
+	CSRFToken         string
+	ActiveProjectID   int64
+	ActiveProjectCode string
+	ActiveProjectName string
+	Projects          []ProjectNavOption
 }
 
 type loginRecord struct {

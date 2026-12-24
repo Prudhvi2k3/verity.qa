@@ -162,10 +162,21 @@
       <form hx-post="/library/{{.TestCase.ID}}/update" hx-target="#library-detail-content" hx-swap="innerHTML">
         <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
         <div class="modal-body d-flex flex-column gap-3">
-          <div>
-            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Code (optional)</label>
-            <input name="code" value="{{.TestCase.Code}}" placeholder="Leave blank to keep {{.TestCase.Code}}" class="form-control form-control-sm" style="height:36px;" />
-            <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Leave blank to keep the current code. Codes are unique.</p>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Code (optional)</label>
+              <input name="code" value="{{.TestCase.Code}}" placeholder="Leave blank to keep {{.TestCase.Code}}" class="form-control form-control-sm" style="height:36px;" />
+              <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Leave blank to keep the current code. Codes are unique.</p>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Visibility scope</label>
+              <select name="project_id" class="form-select form-select-sm" style="height:36px;">
+                <option value="0" {{if not .TestCase.ProjectID}}selected{{end}}>Global (Reusable)</option>
+                {{range .Projects}}
+                <option value="{{.ID}}" {{if and $.TestCase.ProjectID (eq .ID (deref $.TestCase.ProjectID))}}selected{{end}}>Private · {{.Code}} ({{.Name}})</option>
+                {{end}}
+              </select>
+            </div>
           </div>
           <div>
             <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>

@@ -5,21 +5,43 @@
 {{end}}
 
 {{define "project_detail_content"}}
-<div class="mb-3 d-flex align-items-center justify-content-between">
-  <a href="/projects" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
-    {{template "icon" "arrow-left"}} All projects
-  </a>
+<div class="mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div class="d-flex align-items-center gap-2">
+    <a href="/projects" class="d-inline-flex align-items-center gap-1" style="font-size:12px;color:var(--muted-foreground);">
+      {{template "icon" "arrow-left"}} All projects
+    </a>
+    {{if ne $.Shell.ActiveProjectID .Project.ID}}
+    <form method="post" action="/context/project" class="m-0 d-inline">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <input type="hidden" name="project_id" value="{{.Project.ID}}" />
+      <button type="submit" class="v-btn-outline-sm" style="height:24px;padding:0 8px;font-size:11px;">
+        Set as active sidebar project
+      </button>
+    </form>
+    {{else}}
+    <span class="badge bg-primary-subtle text-primary-emphasis" style="font-size:10px;">Active in sidebar</span>
+    {{end}}
+  </div>
   <span style="font-size:11px;color:var(--muted-foreground);">Your role: <strong style="color:var(--foreground);">{{formatRole .UserRole}}</strong></span>
 </div>
 
 <div class="v-page-header">
   <div class="min-w-0">
-    <p class="v-eyebrow">{{.Project.Code}} · Software project</p>
-    <h1 class="v-page-title">{{.Project.Name}}</h1>
+    <p class="v-eyebrow">{{.Project.Code}} · {{if eq .Project.TestCasesVisibility "private"}}Private test cases{{else}}Public test cases{{end}}</p>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <h1 class="v-page-title">{{.Project.Name}}</h1>
+      <span class="v-status-badge {{statusClass .Project.Status}}"><span class="v-status-dot"></span>{{.Project.Status}}</span>
+    </div>
     <p class="v-page-desc">{{.Project.Description}}</p>
   </div>
-  {{if .CanManage}}
-  <div class="d-flex flex-shrink-0 align-items-center gap-2">
+  <div class="d-flex flex-wrap flex-shrink-0 align-items-center gap-2">
+    <a href="/traceability?project={{.Project.ID}}" class="v-btn-outline-sm">
+      {{template "icon" "git-branch"}} Traceability
+    </a>
+    <a href="/projects/{{.Project.ID}}/export" class="v-btn-outline-sm">
+      {{template "icon" "file-spreadsheet"}} Export project (.xlsx)
+    </a>
+    {{if .CanManage}}
     <button type="button" class="v-btn-outline-sm" data-bs-toggle="modal" data-bs-target="#editProjectModal">
       {{template "icon" "edit-3"}} Edit project
     </button>
@@ -44,8 +66,8 @@
         {{template "icon" "trash-2"}} Delete project
       </button>
     </form>
+    {{end}}
   </div>
-  {{end}}
 </div>
 
 {{if .Notice}}
@@ -55,163 +77,313 @@
 <div role="alert" class="v-notice-fail mb-3"><span>{{.Error}}</span></div>
 {{end}}
 
-<div class="v-grid-health" style="margin-top:0;">
-  <section class="v-panel">
-    <div class="d-flex align-items-start justify-content-between gap-3 p-3">
-      <div class="d-flex align-items-start gap-3">
-        <span class="v-workspace-badge" style="width:40px;height:40px;font-size:13px;">{{.Project.Initials}}</span>
-        <div>
-          <div class="d-flex flex-wrap align-items-center gap-2">
-            <h2 class="mb-0 fw-semibold" style="font-size:14px;">{{.Project.Name}} workspace</h2>
-            <span class="v-status-badge {{statusClass .Project.Status}}"><span class="v-status-dot"></span>{{.Project.Status}}</span>
-          </div>
-          <p class="mt-1 mb-0" style="font-size:12px;color:var(--muted-foreground);">
-            Updated {{.Project.UpdatedAt.Format "Jan 2, 2006 15:04"}}
-          </p>
-        </div>
-      </div>
-    </div>
-    <div class="row g-0 border-top">
-      <div class="col-4 p-3 border-end">
-        <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Project code</p>
-        <p class="mt-1 mb-0 fw-semibold" style="font-size:12px;">{{.Project.Code}}</p>
-      </div>
-      <div class="col-4 p-3 border-end">
-        <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Testing instances</p>
-        <p class="mt-1 mb-0 fw-semibold" style="font-size:12px;">{{.Project.InstanceCount}}</p>
-      </div>
-      <div class="col-4 p-3">
-        <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">QA owner</p>
-        <p class="mt-1 mb-0 fw-semibold" style="font-size:12px;">{{.Project.OwnerName}}</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="v-panel">
-    <div class="v-panel-header">
-      <div>
-        <h2 class="v-panel-title">Project members</h2>
-        <p class="v-panel-subtitle">{{len .Members}} people have access</p>
-      </div>
-      {{if .CanManage}}
-      <button type="button" class="v-panel-action" data-bs-toggle="modal" data-bs-target="#addMemberModal">
-        + Add / update
-      </button>
-      {{end}}
-    </div>
-    <div class="v-divide-y">
-      {{range .Members}}
-      <div class="d-flex align-items-center gap-2 px-3 py-2">
-        <span class="v-avatar {{avatarClass .AvatarTone}}">{{.Initials}}</span>
-        <div class="min-w-0 flex-grow-1">
-          <p class="mb-0 text-truncate fw-medium" style="font-size:12px;">{{.FullName}}</p>
-          <p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">{{formatRole .ProjectRole}}</p>
-        </div>
-        {{if and $.CanManage (ne .UserID $.Project.OwnerID)}}
-        <form class="m-0" hx-post="/projects/{{$.Project.ID}}/members/{{.UserID}}/remove" hx-target="#project-detail-content" hx-swap="innerHTML">
-          <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
-          <button type="submit" class="v-icon-btn" title="Remove member" aria-label="Remove {{.FullName}}">
-            {{template "icon" "trash-2"}}
-          </button>
-        </form>
-        {{end}}
-      </div>
-      {{else}}
-      <div class="p-3 text-center" style="font-size:12px;color:var(--muted-foreground);">No members assigned.</div>
-      {{end}}
-    </div>
-  </section>
+<!-- Project Status KPIs -->
+<div class="v-metrics-grid mb-3">
+  <div class="v-metric-card" style="padding:14px 16px;">
+    <p class="v-metric-label">Testing instances</p>
+    <p class="mt-1 mb-0 fw-semibold" style="font-size:22px;font-variant-numeric:tabular-nums;">{{.Stats.TotalInstances}}</p>
+    <p class="v-metric-foot">{{.Stats.ActiveInstances}} currently in progress</p>
+  </div>
+  <div class="v-metric-card" style="padding:14px 16px;">
+    <p class="v-metric-label">Pass rate</p>
+    <p class="mt-1 mb-0 fw-semibold v-tone-pass" style="font-size:22px;font-variant-numeric:tabular-nums;">{{.Stats.CompletionPct}}%</p>
+    <p class="v-metric-foot">{{.Stats.PassedCases}} / {{.Stats.ApplicableCases}} applicable passed</p>
+  </div>
+  <div class="v-metric-card" style="padding:14px 16px;">
+    <p class="v-metric-label">Open defects</p>
+    <p class="mt-1 mb-0 fw-semibold v-tone-fail" style="font-size:22px;font-variant-numeric:tabular-nums;">{{.Stats.OpenDefects}}</p>
+    <p class="v-metric-foot">{{.Stats.CriticalDefects}} Critical · {{.Stats.HighDefects}} High</p>
+  </div>
+  <div class="v-metric-card" style="padding:14px 16px;">
+    <p class="v-metric-label">Requirements coverage</p>
+    <p class="mt-1 mb-0 fw-semibold v-tone-progress" style="font-size:22px;font-variant-numeric:tabular-nums;">{{.Stats.CoveragePct}}%</p>
+    <p class="v-metric-foot">{{.Stats.CoveredReqs}} / {{.Stats.TotalReqs}} requirements covered</p>
+  </div>
 </div>
 
-<!-- Project Test Cases Suite -->
-<section class="v-panel mt-3" data-filter-scope>
-  <div class="v-panel-header flex-wrap gap-2">
-    <div>
-      <h2 class="v-panel-title">Project test cases ({{len .TestCases}})</h2>
-      <p class="v-panel-subtitle">Selected from the Test Case Library. Every new testing instance starts with all of these in the Not run state.</p>
-    </div>
-    <div class="d-flex flex-wrap align-items-center gap-2">
-      <input type="search" data-filter-search placeholder="Filter project test cases..." class="form-control form-control-sm" style="height:30px;width:190px;font-size:11px;" />
-      {{if .Categories}}
-      <select data-filter-col="1" class="v-filter-select" style="height:30px;font-size:11px;" aria-label="Filter by category">
-        <option value="">All categories</option>
-        {{range .Categories}}
-        <option value="{{.Name}}">{{.Name}}</option>
-        {{end}}
-      </select>
-      {{end}}
-      <select data-filter-col="2" class="v-filter-select" style="height:30px;font-size:11px;" aria-label="Filter by priority">
-        <option value="">All priorities</option>
-        <option value="Critical">Critical</option>
-        <option value="High">High</option>
-        <option value="Medium">Medium</option>
-        <option value="Low">Low</option>
-      </select>
-      {{if .CanManage}}
-      <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#addProjectCasesModal">
-        {{template "icon" "plus"}} Select test cases
-      </button>
-      {{end}}
-    </div>
-  </div>
-  <div class="table-responsive">
-    <table class="v-table">
-      <thead>
-        <tr>
-          <th>Test case</th>
-          <th>Category</th>
-          <th>Priority</th>
-          <th>Version</th>
-          <th class="text-end">Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {{range .TestCases}}
-        <tr>
-          <td><a href="/library/{{.TestCaseID}}" class="fw-semibold">{{.Code}}</a> · {{.Title}}</td>
-          <td>{{.CategoryName}}</td>
-          <td><span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span></td>
-          <td style="color:var(--muted-foreground);">v{{.VersionNumber}}</td>
-          <td class="text-end">
-            {{if $.CanManage}}
-            <form class="m-0 d-inline" hx-post="/projects/{{$.Project.ID}}/test-cases/{{.TestCaseID}}/remove" hx-target="#project-detail-content" hx-swap="innerHTML">
-              <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
-              <button type="submit" class="v-icon-btn" title="Remove from project">{{template "icon" "trash-2"}}</button>
-            </form>
-            {{end}}
-          </td>
-        </tr>
-        {{else}}
-        <tr><td colspan="5" class="text-center py-4" style="color:var(--muted-foreground);">No test cases selected for this project yet.</td></tr>
-        {{end}}
-      </tbody>
-    </table>
-  </div>
-</section>
+<!-- Tabbed Project Dashboard -->
+<ul class="nav nav-tabs mb-3" role="tablist" style="font-size:12px;">
+  <li class="nav-item" role="presentation">
+    <button class="nav-link active fw-medium" data-bs-toggle="tab" data-bs-target="#tab-status" type="button" role="tab">
+      Status &amp; instances ({{len .Instances}})
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link fw-medium" data-bs-toggle="tab" data-bs-target="#tab-cases" type="button" role="tab">
+      Project test cases ({{len .TestCases}})
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link fw-medium" data-bs-toggle="tab" data-bs-target="#tab-members" type="button" role="tab">
+      Team members ({{len .Members}})
+    </button>
+  </li>
+</ul>
 
-<section class="v-panel mt-3">
-  <div class="v-panel-header">
-    <div>
-      <h2 class="v-panel-title">Recent project audit activity</h2>
-      <p class="v-panel-subtitle">Recorded changes for {{.Project.Name}}</p>
+<div class="tab-content">
+  <!-- Tab 1: Status & Instances -->
+  <div class="tab-pane fade show active" id="tab-status" role="tabpanel">
+    {{if .Overview}}
+    <div class="v-grid-health mb-3" style="margin-top:0;">
+      <section class="v-panel">
+        <div class="v-panel-header">
+          <div>
+            <h2 class="v-panel-title">Execution health (7 days)</h2>
+            <p class="v-panel-subtitle">Pass rate: <strong>{{.Overview.PassRatePct}}</strong> ({{.Overview.ExecutedTotal}} executed)</p>
+          </div>
+          <div class="d-flex gap-3" style="font-size:10px;color:var(--muted-foreground);">
+            <span class="d-inline-flex align-items-center gap-1"><i class="d-inline-block rounded-1 v-bg-pass" style="width:8px;height:8px;"></i>Passed ({{.Overview.PassedTotal}})</span>
+            <span class="d-inline-flex align-items-center gap-1"><i class="d-inline-block rounded-1 v-bg-fail" style="width:8px;height:8px;"></i>Failed ({{.Overview.FailedTotal}})</span>
+            <span class="d-inline-flex align-items-center gap-1"><i class="d-inline-block rounded-1 v-bg-blocked" style="width:8px;height:8px;"></i>Blocked ({{.Overview.BlockedTotal}})</span>
+          </div>
+        </div>
+        <div class="p-3">
+          <div class="v-chart-bars">
+            {{range .Overview.ExecutionDays}}
+            <div class="v-chart-col">
+              <div class="v-chart-stack">
+                <div class="v-bg-blocked" style="height:{{.Blocked}}%;"></div>
+                <div class="v-bg-fail" style="height:{{.Failed}}%;"></div>
+                <div class="v-bg-pass" style="height:{{.Passed}}%;"></div>
+              </div>
+              <span class="v-chart-day">{{.Day}}</span>
+            </div>
+            {{end}}
+          </div>
+        </div>
+      </section>
+
+      <section class="v-panel">
+        <div class="v-panel-header">
+          <div>
+            <h2 class="v-panel-title">Defects &amp; upcoming cycle</h2>
+            <p class="v-panel-subtitle">{{.Overview.OpenDefectsCount}} open defects in {{.Project.Code}}</p>
+          </div>
+          <a href="/defects?project={{.Project.ID}}" class="v-panel-action">View defects</a>
+        </div>
+        <div class="p-3 d-flex flex-column gap-2" style="font-size:12px;">
+          <div class="d-flex flex-wrap gap-2">
+            <span class="v-sev-badge v-sev-critical">Critical: {{.Overview.CriticalDefects}}</span>
+            <span class="v-sev-badge v-sev-high">High: {{.Overview.HighDefects}}</span>
+            <span class="v-sev-badge v-sev-medium">Medium: {{.Overview.MediumDefects}}</span>
+            <span class="v-sev-badge v-sev-low">Low: {{.Overview.LowDefects}}</span>
+          </div>
+          <div class="border-top pt-2 mt-1">
+            <p class="mb-1 text-uppercase" style="font-size:10px;color:var(--muted-foreground);font-weight:600;">Upcoming release / cycle</p>
+            {{if .Overview.Upcoming}}
+            <a href="{{.Overview.Upcoming.Href}}" class="d-flex align-items-center justify-content-between text-decoration-none" style="color:var(--foreground);">
+              <span class="fw-medium">{{.Overview.Upcoming.Version}} · {{.Overview.Upcoming.Environment}}</span>
+              <span style="font-size:11px;color:var(--muted-foreground);">{{.Overview.Upcoming.Month}} {{.Overview.Upcoming.Day}} · {{.Overview.Upcoming.Status}}</span>
+            </a>
+            {{else}}
+            <p class="mb-0" style="font-size:11px;color:var(--muted-foreground);">No upcoming target-dated instances for {{.Project.Code}}.</p>
+            {{end}}
+          </div>
+        </div>
+      </section>
     </div>
-  </div>
-  <div class="v-divide-y">
-    {{range .AuditLogs}}
-    <div class="d-flex align-items-center justify-content-between gap-3 px-3 py-2">
-      <div>
-        <p class="mb-0" style="font-size:12px;">
-          <span class="fw-medium">{{.ActorName}}</span>
-          <span style="color:var(--muted-foreground);">· {{.Summary}}</span>
-        </p>
-      </div>
-      <span style="font-size:10px;color:var(--muted-foreground);white-space:nowrap;">{{.CreatedAt.Format "Jan 2, 15:04"}}</span>
-    </div>
-    {{else}}
-    <div class="p-3 text-center" style="font-size:12px;color:var(--muted-foreground);">No audit activity recorded yet.</div>
     {{end}}
+
+    <div class="v-table-wrap mb-3">
+      <div class="d-flex align-items-center justify-content-between border-bottom px-3 py-2">
+        <span class="fw-semibold" style="font-size:12px;">Testing instances for {{.Project.Name}}</span>
+        <a href="/executions?project={{.Project.ID}}" class="v-panel-action">Manage all instances →</a>
+      </div>
+      <div class="table-responsive">
+        <table class="v-table">
+          <thead>
+            <tr>
+              <th>Testing instance</th>
+              <th>Build / Env</th>
+              <th>Status</th>
+              <th>Progress</th>
+              <th>P / F / B</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Instances}}
+            <tr>
+              <td><a href="/executions/{{.ID}}" class="fw-semibold">{{.Name}}</a></td>
+              <td style="color:var(--muted-foreground);">{{if .BuildVersion}}{{.BuildVersion}}{{else}}—{{end}} · {{if .Environment}}{{.Environment}}{{else}}—{{end}}</td>
+              <td><span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span></td>
+              <td style="min-width:120px;">
+                <div class="d-flex align-items-center gap-2">
+                  <div class="v-progress-track flex-grow-1"><div class="v-progress-fill" style="width:{{.CompletionPct}}%;"></div></div>
+                  <span style="font-size:11px;">{{.CompletionPct}}%</span>
+                </div>
+              </td>
+              <td><span class="v-tone-pass">{{.Passed}}</span> / <span class="v-tone-fail">{{.Failed}}</span> / <span class="v-tone-blocked">{{.Blocked}}</span></td>
+              <td class="text-end"><a href="/executions/{{.ID}}" class="v-icon-btn" aria-label="Open {{.Name}}">{{template "icon" "arrow-right"}}</a></td>
+            </tr>
+            {{else}}
+            <tr><td colspan="6" class="text-center py-4" style="color:var(--muted-foreground);">No testing instances yet. Create one under Test executions.</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="v-grid-health" style="margin-top:0;">
+      <section class="v-panel">
+        <div class="d-flex align-items-start gap-3 p-3">
+          <span class="v-workspace-badge" style="width:40px;height:40px;font-size:13px;">{{.Project.Initials}}</span>
+          <div>
+            <h2 class="mb-0 fw-semibold" style="font-size:14px;">{{.Project.Name}} details</h2>
+            <p class="mt-1 mb-0" style="font-size:12px;color:var(--muted-foreground);">
+              Owner: <strong style="color:var(--foreground);">{{.Project.OwnerName}}</strong> · Updated {{.Project.UpdatedAt.Format "Jan 2, 2006 15:04"}}
+            </p>
+          </div>
+        </div>
+        <div class="row g-0 border-top">
+          <div class="col-4 p-3 border-end">
+            <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Project code</p>
+            <p class="mt-1 mb-0 fw-semibold" style="font-size:12px;">{{.Project.Code}}</p>
+          </div>
+          <div class="col-4 p-3 border-end">
+            <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Test case scope</p>
+            <p class="mt-1 mb-0 fw-semibold" style="font-size:12px;">{{if eq .Project.TestCasesVisibility "private"}}Private{{else}}Public{{end}}</p>
+          </div>
+          <div class="col-4 p-3">
+            <p class="mb-0 text-uppercase" style="font-size:10px;color:var(--muted-foreground);">Quick links</p>
+            <p class="mt-1 mb-0" style="font-size:12px;"><a href="/defects?project={{.Project.ID}}">Defects</a> · <a href="/releases?project={{.Project.ID}}">Releases</a></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="v-panel">
+        <div class="v-panel-header">
+          <div>
+            <h2 class="v-panel-title">Recent project audit activity</h2>
+            <p class="v-panel-subtitle">Latest recorded changes</p>
+          </div>
+        </div>
+        <div class="v-divide-y">
+          {{range .AuditLogs}}
+          <div class="d-flex align-items-center justify-content-between gap-3 px-3 py-2">
+            <p class="mb-0 text-truncate" style="font-size:12px;">
+              <span class="fw-medium">{{.ActorName}}</span>
+              <span style="color:var(--muted-foreground);">· {{.Summary}}</span>
+            </p>
+            <span style="font-size:10px;color:var(--muted-foreground);white-space:nowrap;">{{.CreatedAt.Format "Jan 2, 15:04"}}</span>
+          </div>
+          {{else}}
+          <div class="p-3 text-center" style="font-size:12px;color:var(--muted-foreground);">No audit activity recorded yet.</div>
+          {{end}}
+        </div>
+      </section>
+    </div>
   </div>
-</section>
+
+  <!-- Tab 2: Project Test Cases -->
+  <div class="tab-pane fade" id="tab-cases" role="tabpanel">
+    <section class="v-panel" data-filter-scope>
+      <div class="v-panel-header flex-wrap gap-2">
+        <div>
+          <h2 class="v-panel-title">Project test cases ({{len .TestCases}}) <span data-filter-count class="fw-normal ms-1" style="font-size:11px;color:var(--muted-foreground);">{{len .TestCases}} / {{len .TestCases}} shown</span></h2>
+          <p class="v-panel-subtitle">Every new testing instance starts with all of these in the Not run state.</p>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <input type="search" data-filter-search placeholder="Filter project test cases..." class="form-control form-control-sm" style="height:30px;width:190px;font-size:11px;" />
+          {{if .Categories}}
+          <select data-filter-col="1" class="v-filter-select" style="height:30px;font-size:11px;" aria-label="Filter by category">
+            <option value="">All categories</option>
+            {{range .Categories}}
+            <option value="{{.Name}}">{{.Name}}</option>
+            {{end}}
+          </select>
+          {{end}}
+          <select data-filter-col="2" class="v-filter-select" style="height:30px;font-size:11px;" aria-label="Filter by priority">
+            <option value="">All priorities</option>
+            <option value="Critical">Critical</option>
+            <option value="High">High</option>
+            <option value="Medium">Medium</option>
+            <option value="Low">Low</option>
+          </select>
+          {{if .CanManage}}
+          <button type="button" class="v-btn-outline-sm" data-bs-toggle="modal" data-bs-target="#createProjectCaseModal">
+            {{template "icon" "plus"}} New project case
+          </button>
+          <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#addProjectCasesModal">
+            {{template "icon" "plus"}} Select from library
+          </button>
+          {{end}}
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="v-table">
+          <thead>
+            <tr>
+              <th>Test case</th>
+              <th>Category</th>
+              <th>Priority</th>
+              <th>Version</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .TestCases}}
+            <tr>
+              <td><a href="/library/{{.TestCaseID}}" class="fw-semibold">{{.Code}}</a> · {{.Title}}</td>
+              <td>{{.CategoryName}}</td>
+              <td><span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}</span></td>
+              <td style="color:var(--muted-foreground);">v{{.VersionNumber}}</td>
+              <td class="text-end">
+                {{if $.CanManage}}
+                <form class="m-0 d-inline" hx-post="/projects/{{$.Project.ID}}/test-cases/{{.TestCaseID}}/remove" hx-target="#project-detail-content" hx-swap="innerHTML">
+                  <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
+                  <button type="submit" class="v-icon-btn" title="Remove from project">{{template "icon" "trash-2"}}</button>
+                </form>
+                {{end}}
+              </td>
+            </tr>
+            {{else}}
+            <tr><td colspan="5" class="text-center py-4" style="color:var(--muted-foreground);">No test cases selected for this project yet.</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Tab 3: Team Members -->
+  <div class="tab-pane fade" id="tab-members" role="tabpanel">
+    <section class="v-panel">
+      <div class="v-panel-header">
+        <div>
+          <h2 class="v-panel-title">Project members</h2>
+          <p class="v-panel-subtitle">{{len .Members}} people have access</p>
+        </div>
+        {{if .CanManage}}
+        <button type="button" class="v-panel-action" data-bs-toggle="modal" data-bs-target="#addMemberModal">
+          + Add / update
+        </button>
+        {{end}}
+      </div>
+      <div class="v-divide-y">
+        {{range .Members}}
+        <div class="d-flex align-items-center gap-2 px-3 py-2">
+          <span class="v-avatar {{avatarClass .AvatarTone}}">{{.Initials}}</span>
+          <div class="min-w-0 flex-grow-1">
+            <p class="mb-0 text-truncate fw-medium" style="font-size:12px;">{{.FullName}}</p>
+            <p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">{{formatRole .ProjectRole}}</p>
+          </div>
+          {{if and $.CanManage (ne .UserID $.Project.OwnerID)}}
+          <form class="m-0" hx-post="/projects/{{$.Project.ID}}/members/{{.UserID}}/remove" hx-target="#project-detail-content" hx-swap="innerHTML">
+            <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
+            <button type="submit" class="v-icon-btn" title="Remove member" aria-label="Remove {{.FullName}}">
+              {{template "icon" "trash-2"}}
+            </button>
+          </form>
+          {{end}}
+        </div>
+        {{else}}
+        <div class="p-3 text-center" style="font-size:12px;color:var(--muted-foreground);">No members assigned.</div>
+        {{end}}
+      </div>
+    </section>
+  </div>
+</div>
 
 {{if .CanManage}}
 <!-- Edit Project Modal -->
@@ -250,6 +422,13 @@
                 {{end}}
               </select>
             </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Test cases visibility</label>
+            <select name="test_cases_visibility" class="form-select form-select-sm" style="height:36px;">
+              <option value="public" {{if ne .Project.TestCasesVisibility "private"}}selected{{end}}>Public (Added to Global Library &amp; imported here)</option>
+              <option value="private" {{if eq .Project.TestCasesVisibility "private"}}selected{{end}}>Private (This project only)</option>
+            </select>
           </div>
         </div>
         <div class="modal-footer">
@@ -342,6 +521,74 @@
         <div class="modal-footer">
           <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
           <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Add selected to project</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Create Project Test Case Modal -->
+<div class="modal fade" id="createProjectCaseModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold">New test case for {{.Project.Name}}</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">
+            Project visibility is <strong>{{if eq .Project.TestCasesVisibility "private"}}Private (project-only){{else}}Public (added to Global Library &amp; this project){{end}}</strong>.
+          </p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/projects/{{.Project.ID}}/test-cases/create" hx-target="#project-detail-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div class="row g-2">
+            <div class="col-8">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>
+              <input name="title" required placeholder="e.g. Verify project-specific rule" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Code (optional)</label>
+              <input name="code" placeholder="Auto (TC-XXXX)" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Category</label>
+              <select name="category_id" required class="form-select form-select-sm" style="height:36px;">
+                {{range .Categories}}
+                <option value="{{.ID}}">{{.Name}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Module</label>
+              <input name="module" placeholder="e.g. Checkout" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Priority</label>
+              <select name="priority" class="form-select form-select-sm" style="height:36px;">
+                <option value="Critical">Critical</option>
+                <option value="High">High</option>
+                <option value="Medium" selected>Medium</option>
+                <option value="Low">Low</option>
+              </select>
+            </div>
+          </div>
+          <input type="hidden" name="status" value="Approved" />
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Ordered test steps (one per line)</label>
+            <textarea name="steps" rows="3" required placeholder="1. Open page&#10;2. Submit form" class="form-control form-control-sm"></textarea>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Expected result</label>
+            <textarea name="expected_result" rows="2" required placeholder="Describe the expected outcome" class="form-control form-control-sm"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">{{template "icon" "plus"}} Create &amp; add to project</button>
         </div>
       </form>
     </div>

@@ -35,6 +35,7 @@ type ExportTestCase struct {
 	TestID         string
 	Category       string
 	Module         string
+	ScenarioType   string
 	Title          string
 	Description    string
 	Preconditions  string
@@ -165,12 +166,16 @@ func BuildWorkbook(templatePath string, bundle ExportBundle) (*excelize.File, er
 	// 3. Populate Sheet 05 Detailed Test Cases (tblTC, data starts row 6)
 	tcRows := make([][]any, 0, len(bundle.TestCases))
 	for _, tc := range bundle.TestCases {
+		scenType := strings.TrimSpace(tc.ScenarioType)
+		if scenType == "" {
+			scenType = "Positive"
+		}
 		tcRows = append(tcRows, []any{
 			SanitizeCell(tc.Code),
 			SanitizeCell(tc.TestID),
 			nil, // C: formula
 			SanitizeCell(tc.Title),
-			"Positive",
+			SanitizeCell(scenType),
 			SanitizeCell(tc.Description),
 			SanitizeCell(tc.Preconditions),
 			SanitizeCell(tc.Environment),
@@ -350,7 +355,8 @@ func (e *Exporter) ExportTestingInstance(ctx context.Context, instanceID int64, 
 
 	// Assigned test cases (pinned versions) for this instance only.
 	tcRows, err := e.pool.Query(ctx, `
-		SELECT tc.code, cat.name, tc.module, v.title, v.description,
+		SELECT tc.code, cat.name, tc.module, COALESCE(NULLIF(v.scenario_type, ''), tc.scenario_type, 'Positive'),
+		       v.title, v.description,
 		       v.preconditions, v.test_inputs, v.steps, v.expected_result,
 		       tc.priority, COALESCE(u.full_name, '')
 		FROM test_instance_cases tic
@@ -369,7 +375,7 @@ func (e *Exporter) ExportTestingInstance(ctx context.Context, instanceID int64, 
 	for tcRows.Next() {
 		var tc ExportTestCase
 		var stepsRaw []byte
-		if err := tcRows.Scan(&tc.Code, &tc.Category, &tc.Module, &tc.Title, &tc.Description,
+		if err := tcRows.Scan(&tc.Code, &tc.Category, &tc.Module, &tc.ScenarioType, &tc.Title, &tc.Description,
 			&tc.Preconditions, &tc.Inputs, &stepsRaw, &tc.ExpectedResult, &tc.Priority, &tc.Assignee); err != nil {
 			return nil, "", err
 		}
@@ -527,6 +533,226 @@ func (e *Exporter) ExportTestingInstance(ctx context.Context, instanceID int64, 
 	return f, filename, nil
 }
 
+// ExportProject exports a complete project—including its test suite, all testing instances' executions,
+// evidence, defects, and requirements—into the 12-sheet workbook.
+func (e *Exporter) ExportProject(ctx context.Context, projectID int64, actor *auth.SessionUser) (*excelize.File, string, error) {
+	isAdmin := actor != nil && actor.Role == "admin"
+	var actorID int64
+	if actor != nil {
+		actorID = actor.ID
+	}
+
+	var projCode, projName, ownerName string
+	err := e.pool.QueryRow(ctx, `
+		SELECT p.code, p.name, u.full_name
+		FROM projects p
+		JOIN users u ON u.id = p.owner_id
+		WHERE p.id = $1
+		  AND ($2 = TRUE OR p.owner_id = $3 OR EXISTS (
+		      SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $3
+		  ))
+	`, projectID, isAdmin, actorID).Scan(&projCode, &projName, &ownerName)
+	if err != nil {
+		return nil, "", fmt.Errorf("loading project %d: %w", projectID, err)
+	}
+
+	bundle := ExportBundle{
+		ProjectName:    projName,
+		ReleaseVersion: "Complete Project Export",
+		OwnerName:      ownerName,
+	}
+
+	// All test cases in the project's suite or used in any of its testing instances.
+	tcRows, err := e.pool.Query(ctx, `
+		SELECT DISTINCT ON (tc.code)
+		       tc.code, cat.name, tc.module, COALESCE(NULLIF(v.scenario_type, ''), tc.scenario_type, 'Positive'),
+		       v.title, v.description,
+		       v.preconditions, v.test_inputs, v.steps, v.expected_result,
+		       tc.priority, COALESCE(u.full_name, '')
+		FROM test_cases tc
+		JOIN test_categories cat ON cat.id = tc.category_id
+		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+		LEFT JOIN project_test_cases ptc ON ptc.test_case_id = tc.id AND ptc.project_id = $1
+		LEFT JOIN test_instance_cases tic ON tic.test_case_id = tc.id
+		LEFT JOIN testing_instances ti ON ti.id = tic.testing_instance_id AND ti.project_id = $1
+		LEFT JOIN users u ON u.id = tic.assignee_id
+		WHERE tc.project_id = $1 OR ptc.project_id = $1 OR ti.id IS NOT NULL
+		ORDER BY tc.code ASC
+	`, projectID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer tcRows.Close()
+
+	for tcRows.Next() {
+		var tc ExportTestCase
+		var stepsRaw []byte
+		if err := tcRows.Scan(&tc.Code, &tc.Category, &tc.Module, &tc.ScenarioType, &tc.Title, &tc.Description,
+			&tc.Preconditions, &tc.Inputs, &stepsRaw, &tc.ExpectedResult, &tc.Priority, &tc.Assignee); err != nil {
+			return nil, "", err
+		}
+		var steps []string
+		_ = json.Unmarshal(stepsRaw, &steps)
+		for i, s := range steps {
+			if i > 0 {
+				tc.Steps += "\n"
+			}
+			tc.Steps += fmt.Sprintf("%d. %s", i+1, s)
+		}
+		tc.TestID = "TST-" + tc.Code
+		bundle.TestCases = append(bundle.TestCases, tc)
+	}
+	if err := tcRows.Err(); err != nil {
+		return nil, "", err
+	}
+
+	// All executions across all testing instances of this project.
+	exRows, err := e.pool.Query(ctx, `
+		SELECT te.id, te.executed_at, tc.code, ti.name, ti.build_version, ti.environment,
+		       COALESCE(u.full_name, ''), te.status, te.actual_result, te.notes
+		FROM test_executions te
+		JOIN test_instance_cases tic ON tic.id = te.test_instance_case_id
+		JOIN testing_instances ti ON ti.id = tic.testing_instance_id
+		JOIN test_cases tc ON tc.id = tic.test_case_id
+		LEFT JOIN users u ON u.id = te.executed_by
+		WHERE ti.project_id = $1
+		ORDER BY ti.id ASC, te.executed_at ASC, te.id ASC
+	`, projectID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer exRows.Close()
+
+	for exRows.Next() {
+		var ex ExportExecution
+		var exID int64
+		var instName string
+		if err := exRows.Scan(&exID, &ex.ExecutedAt, &ex.TestCaseCode,
+			&instName, &ex.BuildVersion, &ex.Environment, &ex.ExecutedBy, &ex.Status, &ex.ActualResult, &ex.Notes); err != nil {
+			return nil, "", err
+		}
+		ex.ExecutionCode = fmt.Sprintf("EXE-%s-%03d", ex.ExecutedAt.Format("20060102"), exID)
+		if instName != "" {
+			if ex.Notes != "" {
+				ex.Notes = "[" + instName + "] " + ex.Notes
+			} else {
+				ex.Notes = "[" + instName + "]"
+			}
+		}
+		bundle.Executions = append(bundle.Executions, ex)
+	}
+	if err := exRows.Err(); err != nil {
+		return nil, "", err
+	}
+
+	// All evidence attachments across all testing instances of this project.
+	evRows, err := e.pool.Query(ctx, `
+		SELECT ea.code, tc.code, te.id, te.executed_at, ea.file_name, ea.content_type, ea.storage_key,
+		       COALESCE(u.full_name, ''), ea.created_at
+		FROM evidence_attachments ea
+		JOIN test_executions te ON te.id = ea.test_execution_id
+		JOIN test_instance_cases tic ON tic.id = te.test_instance_case_id
+		JOIN testing_instances ti ON ti.id = tic.testing_instance_id
+		JOIN test_cases tc ON tc.id = tic.test_case_id
+		LEFT JOIN users u ON u.id = ea.uploaded_by
+		WHERE ti.project_id = $1
+		ORDER BY ea.created_at ASC
+	`, projectID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer evRows.Close()
+
+	for evRows.Next() {
+		var ev ExportEvidence
+		var exID int64
+		var exAt time.Time
+		if err := evRows.Scan(&ev.Code, &ev.TestCaseCode, &exID, &exAt, &ev.FileName, &ev.FileFormat, &ev.StorageKey,
+			&ev.CollectedBy, &ev.CollectedDate); err != nil {
+			return nil, "", err
+		}
+		ev.ExecutionCode = fmt.Sprintf("EXE-%s-%03d", exAt.Format("20060102"), exID)
+		bundle.Evidence = append(bundle.Evidence, ev)
+	}
+	if err := evRows.Err(); err != nil {
+		return nil, "", err
+	}
+
+	// All defects in this project.
+	defRows, err := e.pool.Query(ctx, `
+		SELECT d.code, COALESCE(tc.code, ''), COALESCE(te.id, 0), COALESCE(te.executed_at, d.created_at),
+		       d.title, d.description, d.reproduction_steps, d.expected_behavior, d.actual_behavior,
+		       d.severity, d.priority, rep.full_name, COALESCE(asg.full_name, ''), d.created_at, d.status
+		FROM defects d
+		LEFT JOIN test_cases tc ON tc.id = d.test_case_id
+		LEFT JOIN test_executions te ON te.id = d.test_execution_id
+		JOIN users rep ON rep.id = d.reported_by
+		LEFT JOIN users asg ON asg.id = d.assignee_id
+		WHERE d.project_id = $1
+		ORDER BY d.code ASC
+	`, projectID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer defRows.Close()
+
+	for defRows.Next() {
+		var d ExportDefect
+		var exID int64
+		var exAt time.Time
+		var stepsRaw []byte
+		if err := defRows.Scan(&d.Code, &d.TestCaseCode, &exID, &exAt,
+			&d.Title, &d.Description, &stepsRaw, &d.Expected, &d.Actual,
+			&d.Severity, &d.Priority, &d.ReportedBy, &d.AssignedTo, &d.ReportedDate, &d.Status); err != nil {
+			return nil, "", err
+		}
+		if exID > 0 {
+			d.ExecCode = fmt.Sprintf("EXE-%s-%03d", exAt.Format("20060102"), exID)
+		}
+		var steps []string
+		_ = json.Unmarshal(stepsRaw, &steps)
+		d.Steps = strings.Join(steps, "\n")
+		bundle.Defects = append(bundle.Defects, d)
+	}
+	if err := defRows.Err(); err != nil {
+		return nil, "", err
+	}
+
+	// All requirements for this project.
+	reqRows, err := e.pool.Query(ctx, `
+		SELECT DISTINCT r.code, r.description, COALESCE(tc.module, ''), COALESCE(tc.code, '')
+		FROM requirements r
+		LEFT JOIN requirement_test_cases rtc ON rtc.requirement_id = r.id
+		LEFT JOIN test_cases tc ON tc.id = rtc.test_case_id
+		WHERE r.project_id = $1
+		ORDER BY r.code ASC
+	`, projectID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer reqRows.Close()
+
+	for reqRows.Next() {
+		var req ExportRequirement
+		if err := reqRows.Scan(&req.Code, &req.Description, &req.Module, &req.TestCaseCode); err != nil {
+			return nil, "", err
+		}
+		req.Mandatory = "Yes"
+		bundle.Requirements = append(bundle.Requirements, req)
+	}
+	if err := reqRows.Err(); err != nil {
+		return nil, "", err
+	}
+
+	f, err := BuildWorkbook(e.templatePath, bundle)
+	if err != nil {
+		return nil, "", err
+	}
+	safeCode := strings.ToLower(strings.ReplaceAll(projCode, " ", "-"))
+	filename := fmt.Sprintf("verity-qa-project-%s.xlsx", safeCode)
+	return f, filename, nil
+}
+
 // ExportLibrary exports the global reusable test case library into the 12-sheet workbook.
 func (e *Exporter) ExportLibrary(ctx context.Context, actor *auth.SessionUser) (*excelize.File, string, error) {
 	bundle := ExportBundle{
@@ -537,7 +763,8 @@ func (e *Exporter) ExportLibrary(ctx context.Context, actor *auth.SessionUser) (
 	}
 
 	rows, err := e.pool.Query(ctx, `
-		SELECT tc.code, cat.name, tc.module, v.title, v.description,
+		SELECT tc.code, cat.name, tc.module, COALESCE(NULLIF(v.scenario_type, ''), tc.scenario_type, 'Positive'),
+		       v.title, v.description,
 		       v.preconditions, v.test_inputs, v.steps, v.expected_result,
 		       tc.priority, cu.full_name
 		FROM test_cases tc
@@ -555,7 +782,7 @@ func (e *Exporter) ExportLibrary(ctx context.Context, actor *auth.SessionUser) (
 	for rows.Next() {
 		var tc ExportTestCase
 		var stepsRaw []byte
-		if err := rows.Scan(&tc.Code, &tc.Category, &tc.Module, &tc.Title, &tc.Description,
+		if err := rows.Scan(&tc.Code, &tc.Category, &tc.Module, &tc.ScenarioType, &tc.Title, &tc.Description,
 			&tc.Preconditions, &tc.Inputs, &stepsRaw, &tc.ExpectedResult, &tc.Priority, &tc.Assignee); err != nil {
 			return nil, "", err
 		}

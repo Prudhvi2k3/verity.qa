@@ -57,10 +57,16 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 		actorID = actor.ID
 	}
 
+	var projID int64
+	if actor != nil {
+		projID = actor.ActiveProjectID
+	}
+
 	const countSQL = `
 		SELECT
 			(SELECT COUNT(*) FROM projects p
 			 WHERE p.status <> 'Archived'
+			   AND ($3::bigint = 0 OR p.id = $3::bigint)
 			   AND ($1 = TRUE OR p.owner_id = $2 OR EXISTS (
 			       SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $2
 			   ))),
@@ -68,17 +74,21 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 			(SELECT COUNT(*) FROM testing_instances ti
 			 JOIN projects p ON p.id = ti.project_id
 			 WHERE ti.status = 'In progress'
+			   AND ($3::bigint = 0 OR p.id = $3::bigint)
 			   AND ($1 = TRUE OR p.owner_id = $2 OR EXISTS (
 			       SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $2
 			   ))),
-			(SELECT COUNT(*) FROM test_cases WHERE status <> 'Archived'),
-			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed'),
-			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND severity = 'Critical'),
-			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND severity = 'High'),
-			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND severity = 'Medium'),
-			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND severity = 'Low')
+			(SELECT COUNT(*) FROM test_cases tc
+			 LEFT JOIN project_test_cases ptc ON ptc.test_case_id = tc.id AND ptc.project_id = $3::bigint
+			 WHERE tc.status <> 'Archived'
+			   AND (($3::bigint = 0 AND tc.project_id IS NULL) OR ($3::bigint > 0 AND (ptc.project_id IS NOT NULL OR tc.project_id = $3::bigint)))),
+			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND ($3::bigint = 0 OR project_id = $3::bigint)),
+			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND severity = 'Critical' AND ($3::bigint = 0 OR project_id = $3::bigint)),
+			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND severity = 'High' AND ($3::bigint = 0 OR project_id = $3::bigint)),
+			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND severity = 'Medium' AND ($3::bigint = 0 OR project_id = $3::bigint)),
+			(SELECT COUNT(*) FROM defects WHERE status <> 'Closed' AND severity = 'Low' AND ($3::bigint = 0 OR project_id = $3::bigint))
 	`
-	if err := s.pool.QueryRow(ctx, countSQL, isAdmin, actorID).Scan(
+	if err := s.pool.QueryRow(ctx, countSQL, isAdmin, actorID, projID).Scan(
 		&stats.ActiveProjects,
 		&stats.ActiveUsers,
 		&stats.InProgressRuns,
@@ -96,13 +106,14 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 		SELECT p.id, p.code, p.name, p.status
 		FROM projects p
 		WHERE p.status IN ('At risk', 'Active', 'On hold')
+		  AND ($3::bigint = 0 OR p.id = $3::bigint)
 		  AND ($1 = TRUE OR p.owner_id = $2 OR EXISTS (
 		      SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $2
 		  ))
 		ORDER BY (p.status = 'At risk') DESC, p.updated_at DESC
 		LIMIT 4
 	`
-	pRows, err := s.pool.Query(ctx, attentionSQL, isAdmin, actorID)
+	pRows, err := s.pool.Query(ctx, attentionSQL, isAdmin, actorID, projID)
 	if err != nil {
 		return DashboardStats{}, fmt.Errorf("loading attention projects: %w", err)
 	}
@@ -141,13 +152,14 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 		       COALESCE(u.avatar_tone, 'indigo'), a.action, a.summary, a.created_at
 		FROM audit_logs a
 		LEFT JOIN users u ON u.id = a.actor_id
-		WHERE ($1 = TRUE OR a.project_id IS NULL OR EXISTS (
-		    SELECT 1 FROM project_members pm WHERE pm.project_id = a.project_id AND pm.user_id = $2
-		))
+		WHERE ($3::bigint = 0 OR a.project_id = $3::bigint)
+		  AND ($1 = TRUE OR a.project_id IS NULL OR EXISTS (
+		      SELECT 1 FROM project_members pm WHERE pm.project_id = a.project_id AND pm.user_id = $2
+		  ))
 		ORDER BY a.created_at DESC
 		LIMIT 6
 	`
-	aRows, err := s.pool.Query(ctx, activitySQL, isAdmin, actorID)
+	aRows, err := s.pool.Query(ctx, activitySQL, isAdmin, actorID, projID)
 	if err != nil {
 		return DashboardStats{}, fmt.Errorf("loading recent activity: %w", err)
 	}
@@ -189,6 +201,7 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 			JOIN testing_instances ti ON ti.id = tic.testing_instance_id
 			JOIN projects p ON p.id = ti.project_id
 			WHERE te.executed_at >= CURRENT_DATE - INTERVAL '6 days'
+			  AND ($3::bigint = 0 OR p.id = $3::bigint)
 			  AND ($1 = TRUE OR p.owner_id = $2 OR EXISTS (
 			      SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $2
 			  ))
@@ -203,7 +216,7 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 		LEFT JOIN agg ON agg.d = days.d
 		ORDER BY days.d ASC
 	`
-	eRows, err := s.pool.Query(ctx, execHealthSQL, isAdmin, actorID)
+	eRows, err := s.pool.Query(ctx, execHealthSQL, isAdmin, actorID, projID)
 	if err != nil {
 		return DashboardStats{}, fmt.Errorf("loading 7-day execution health: %w", err)
 	}
@@ -246,6 +259,7 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 		JOIN projects p ON p.id = ti.project_id
 		JOIN users u ON u.id = ti.owner_id
 		WHERE ti.target_date IS NOT NULL AND ti.status <> 'Completed'
+		  AND ($3::bigint = 0 OR p.id = $3::bigint)
 		  AND ($1 = TRUE OR p.owner_id = $2 OR EXISTS (
 		      SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $2
 		  ))
@@ -255,7 +269,7 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 	var instID int64
 	var targetDate time.Time
 	var projName, version, ownerName, env, st string
-	if err := s.pool.QueryRow(ctx, upcomingSQL, isAdmin, actorID).Scan(&instID, &targetDate, &projName, &version, &ownerName, &env, &st); err == nil {
+	if err := s.pool.QueryRow(ctx, upcomingSQL, isAdmin, actorID, projID).Scan(&instID, &targetDate, &projName, &version, &ownerName, &env, &st); err == nil {
 		stats.Upcoming = &UpcomingRelease{
 			Month:       targetDate.Format("Jan"),
 			Day:         targetDate.Format("2"),

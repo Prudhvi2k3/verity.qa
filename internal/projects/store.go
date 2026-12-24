@@ -39,8 +39,9 @@ type Project struct {
 	OwnerName     string
 	OwnerInitials string
 	OwnerTone     string
-	Status        string
-	Initials      string
+	Status              string
+	TestCasesVisibility string
+	Initials            string
 	AvatarTone    string
 	InstanceCount int
 	MemberCount   int
@@ -83,25 +84,58 @@ type ProjectTestCase struct {
 
 // CreateInput holds fields for creating a project.
 type CreateInput struct {
-	Code        string
-	Name        string
-	Description string
-	OwnerID     int64
-	Status      string
+	Code                string
+	Name                string
+	Description         string
+	OwnerID             int64
+	Status              string
+	TestCasesVisibility string
 }
 
 // UpdateInput holds fields for updating a project.
 type UpdateInput struct {
-	Name        string
-	Description string
-	OwnerID     int64
-	Status      string
+	Name                string
+	Description         string
+	OwnerID             int64
+	Status              string
+	TestCasesVisibility string
+}
+
+// ProjectStats holds live execution, defect, and coverage KPIs for a project status page.
+type ProjectStats struct {
+	TotalInstances  int
+	ActiveInstances int
+	ApplicableCases int
+	PassedCases     int
+	FailedCases     int
+	CompletionPct   int
+	OpenDefects     int
+	CriticalDefects int
+	HighDefects     int
+	TotalReqs       int
+	CoveredReqs     int
+	CoveragePct     int
+}
+
+// ProjectInstanceSummary represents a testing instance row on the project status page.
+type ProjectInstanceSummary struct {
+	ID            int64
+	Name          string
+	BuildVersion  string
+	Environment   string
+	Status        string
+	TotalCases    int
+	Passed        int
+	Failed        int
+	Blocked       int
+	CompletionPct int
 }
 
 // Repository defines project persistence operations for handlers and tests.
 type Repository interface {
 	List(ctx context.Context, actor *auth.SessionUser, query, status, sortBy string) ([]Project, error)
 	GetDetail(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, []Member, []AuditEntry, string, error)
+	GetProjectDashboard(ctx context.Context, projectID int64) (ProjectStats, []ProjectInstanceSummary, error)
 	Create(ctx context.Context, input CreateInput, actor *auth.SessionUser) (Project, error)
 	Update(ctx context.Context, projectID int64, input UpdateInput, actor *auth.SessionUser) (Project, error)
 	Archive(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error)
@@ -179,7 +213,7 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, query, status
 	sql := fmt.Sprintf(`
 		SELECT p.id, p.code, p.name, p.description, p.owner_id,
 		       u.full_name, u.initials, u.avatar_tone,
-		       p.status, p.initials, p.avatar_tone,
+		       p.status, p.test_cases_visibility, p.initials, p.avatar_tone,
 		       (SELECT COUNT(*) FROM testing_instances ti WHERE ti.project_id = p.id) AS instance_count,
 		       (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
 		       p.archived_at, p.created_at, p.updated_at
@@ -207,7 +241,7 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, query, status
 		if err := rows.Scan(
 			&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID,
 			&p.OwnerName, &p.OwnerInitials, &p.OwnerTone,
-			&p.Status, &p.Initials, &p.AvatarTone,
+			&p.Status, &p.TestCasesVisibility, &p.Initials, &p.AvatarTone,
 			&p.InstanceCount, &p.MemberCount,
 			&p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
@@ -223,7 +257,7 @@ func (s *Store) GetDetail(ctx context.Context, projectID int64, actor *auth.Sess
 	const projSQL = `
 		SELECT p.id, p.code, p.name, p.description, p.owner_id,
 		       u.full_name, u.initials, u.avatar_tone,
-		       p.status, p.initials, p.avatar_tone,
+		       p.status, p.test_cases_visibility, p.initials, p.avatar_tone,
 		       (SELECT COUNT(*) FROM testing_instances ti WHERE ti.project_id = p.id) AS instance_count,
 		       (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
 		       p.archived_at, p.created_at, p.updated_at
@@ -235,7 +269,7 @@ func (s *Store) GetDetail(ctx context.Context, projectID int64, actor *auth.Sess
 	err := s.pool.QueryRow(ctx, projSQL, projectID).Scan(
 		&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID,
 		&p.OwnerName, &p.OwnerInitials, &p.OwnerTone,
-		&p.Status, &p.Initials, &p.AvatarTone,
+		&p.Status, &p.TestCasesVisibility, &p.Initials, &p.AvatarTone,
 		&p.InstanceCount, &p.MemberCount,
 		&p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt,
 	)
@@ -305,6 +339,91 @@ func (s *Store) GetDetail(ctx context.Context, projectID int64, actor *auth.Sess
 	return p, members, logs, effectiveRole, nil
 }
 
+// GetProjectDashboard returns live KPIs and testing instances for a project status page.
+func (s *Store) GetProjectDashboard(ctx context.Context, projectID int64) (ProjectStats, []ProjectInstanceSummary, error) {
+	var st ProjectStats
+	const kpiSQL = `
+		WITH latest_exec AS (
+			SELECT DISTINCT ON (te.test_instance_case_id)
+			       te.test_instance_case_id, te.status
+			FROM test_executions te
+			ORDER BY te.test_instance_case_id, te.executed_at DESC, te.id DESC
+		),
+		inst_cases AS (
+			SELECT tic.id, COALESCE(le.status, 'Not run') AS status
+			FROM test_instance_cases tic
+			JOIN testing_instances ti ON ti.id = tic.testing_instance_id
+			LEFT JOIN latest_exec le ON le.test_instance_case_id = tic.id
+			WHERE ti.project_id = $1
+		)
+		SELECT
+			(SELECT COUNT(*) FROM testing_instances WHERE project_id = $1),
+			(SELECT COUNT(*) FROM testing_instances WHERE project_id = $1 AND status = 'In progress'),
+			(SELECT COUNT(*) FROM inst_cases WHERE status <> 'Not applicable'),
+			(SELECT COUNT(*) FROM inst_cases WHERE status = 'Passed'),
+			(SELECT COUNT(*) FROM inst_cases WHERE status = 'Failed'),
+			(SELECT COUNT(*) FROM defects WHERE project_id = $1 AND status <> 'Closed'),
+			(SELECT COUNT(*) FROM defects WHERE project_id = $1 AND status <> 'Closed' AND severity = 'Critical'),
+			(SELECT COUNT(*) FROM defects WHERE project_id = $1 AND status <> 'Closed' AND severity = 'High'),
+			(SELECT COUNT(*) FROM requirements WHERE project_id = $1),
+			(SELECT COUNT(DISTINCT r.id) FROM requirements r JOIN requirement_test_cases rtc ON rtc.requirement_id = r.id WHERE r.project_id = $1)
+	`
+	if err := s.pool.QueryRow(ctx, kpiSQL, projectID).Scan(
+		&st.TotalInstances, &st.ActiveInstances,
+		&st.ApplicableCases, &st.PassedCases, &st.FailedCases,
+		&st.OpenDefects, &st.CriticalDefects, &st.HighDefects,
+		&st.TotalReqs, &st.CoveredReqs,
+	); err != nil {
+		return ProjectStats{}, nil, err
+	}
+	if st.ApplicableCases > 0 {
+		st.CompletionPct = (st.PassedCases * 100) / st.ApplicableCases
+	}
+	if st.TotalReqs > 0 {
+		st.CoveragePct = (st.CoveredReqs * 100) / st.TotalReqs
+	}
+
+	const instSQL = `
+		WITH latest_exec AS (
+			SELECT DISTINCT ON (te.test_instance_case_id)
+			       te.test_instance_case_id, te.status
+			FROM test_executions te
+			ORDER BY te.test_instance_case_id, te.executed_at DESC, te.id DESC
+		)
+		SELECT ti.id, ti.name, ti.build_version, ti.environment, ti.status,
+		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') <> 'Not applicable') AS total_cases,
+		       COUNT(tic.id) FILTER (WHERE le.status = 'Passed') AS passed,
+		       COUNT(tic.id) FILTER (WHERE le.status = 'Failed') AS failed,
+		       COUNT(tic.id) FILTER (WHERE le.status = 'Blocked') AS blocked
+		FROM testing_instances ti
+		LEFT JOIN test_instance_cases tic ON tic.testing_instance_id = ti.id
+		LEFT JOIN latest_exec le ON le.test_instance_case_id = tic.id
+		WHERE ti.project_id = $1
+		GROUP BY ti.id
+		ORDER BY ti.updated_at DESC, ti.id DESC
+		LIMIT 15
+	`
+	rows, err := s.pool.Query(ctx, instSQL, projectID)
+	if err != nil {
+		return st, nil, err
+	}
+	defer rows.Close()
+
+	var insts []ProjectInstanceSummary
+	for rows.Next() {
+		var item ProjectInstanceSummary
+		if err := rows.Scan(&item.ID, &item.Name, &item.BuildVersion, &item.Environment, &item.Status,
+			&item.TotalCases, &item.Passed, &item.Failed, &item.Blocked); err != nil {
+			return st, nil, err
+		}
+		if item.TotalCases > 0 {
+			item.CompletionPct = ((item.Passed + item.Failed + item.Blocked) * 100) / item.TotalCases
+		}
+		insts = append(insts, item)
+	}
+	return st, insts, rows.Err()
+}
+
 // Create inserts a new project, assigns the owner in project_members, and logs the action in one transaction.
 func (s *Store) Create(ctx context.Context, input CreateInput, actor *auth.SessionUser) (Project, error) {
 	if !CanCreateProject(actor) {
@@ -339,12 +458,17 @@ func (s *Store) Create(ctx context.Context, input CreateInput, actor *auth.Sessi
 		code = fmt.Sprintf("PRJ-%03d", nextNum)
 	}
 
+	vis := strings.ToLower(strings.TrimSpace(input.TestCasesVisibility))
+	if vis != "private" {
+		vis = "public"
+	}
+
 	initials := users.ComputeInitials(input.Name)
 
 	const insertSQL = `
-		INSERT INTO projects (code, name, description, owner_id, status, initials, avatar_tone)
-		VALUES ($1, $2, $3, $4, $5, $6, 'indigo')
-		RETURNING id, code, name, description, owner_id, status, initials, avatar_tone, archived_at, created_at, updated_at
+		INSERT INTO projects (code, name, description, owner_id, status, test_cases_visibility, initials, avatar_tone)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'indigo')
+		RETURNING id, code, name, description, owner_id, status, test_cases_visibility, initials, avatar_tone, archived_at, created_at, updated_at
 	`
 	var p Project
 	err = tx.QueryRow(ctx, insertSQL,
@@ -353,8 +477,9 @@ func (s *Store) Create(ctx context.Context, input CreateInput, actor *auth.Sessi
 		strings.TrimSpace(input.Description),
 		ownerID,
 		status,
+		vis,
 		initials,
-	).Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.Initials, &p.AvatarTone, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	).Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.TestCasesVisibility, &p.Initials, &p.AvatarTone, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return Project{}, ErrDuplicateCode
@@ -402,18 +527,24 @@ func (s *Store) Update(ctx context.Context, projectID int64, input UpdateInput, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	vis := strings.ToLower(strings.TrimSpace(input.TestCasesVisibility))
+	if vis != "private" {
+		vis = "public"
+	}
+
 	initials := users.ComputeInitials(input.Name)
 	const updateSQL = `
 		UPDATE projects
 		SET name = $1,
 		    description = $2,
 		    owner_id = $3,
-		    status = $4,
-		    initials = $5,
-		    archived_at = CASE WHEN $4 = 'Archived' THEN COALESCE(archived_at, NOW()) ELSE NULL END,
+		    status = $4::varchar(20),
+		    test_cases_visibility = $5,
+		    initials = $6,
+		    archived_at = CASE WHEN $4::text = 'Archived' THEN COALESCE(archived_at, NOW()) ELSE NULL END,
 		    updated_at = NOW()
-		WHERE id = $6
-		RETURNING id, code, name, description, owner_id, status, initials, avatar_tone, archived_at, created_at, updated_at
+		WHERE id = $7
+		RETURNING id, code, name, description, owner_id, status, test_cases_visibility, initials, avatar_tone, archived_at, created_at, updated_at
 	`
 	var p Project
 	err = tx.QueryRow(ctx, updateSQL,
@@ -421,9 +552,10 @@ func (s *Store) Update(ctx context.Context, projectID int64, input UpdateInput, 
 		strings.TrimSpace(input.Description),
 		input.OwnerID,
 		input.Status,
+		vis,
 		initials,
 		projectID,
-	).Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.Initials, &p.AvatarTone, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+	).Scan(&p.ID, &p.Code, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.TestCasesVisibility, &p.Initials, &p.AvatarTone, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Project{}, ErrProjectNotFound
@@ -437,6 +569,16 @@ func (s *Store) Update(ctx context.Context, projectID int64, input UpdateInput, 
 		projectID, input.OwnerID,
 	); err != nil {
 		return Project{}, fmt.Errorf("updating project owner membership: %w", err)
+	}
+
+	if vis == "public" {
+		if _, err := tx.Exec(ctx, `UPDATE test_cases SET project_id = NULL, updated_at = NOW() WHERE project_id = $1`, projectID); err != nil {
+			return Project{}, fmt.Errorf("publishing project test cases: %w", err)
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE test_cases SET project_id = $1, updated_at = NOW() WHERE origin_project_id = $1`, projectID); err != nil {
+			return Project{}, fmt.Errorf("privatizing project test cases: %w", err)
+		}
 	}
 
 	if _, err := tx.Exec(ctx,
@@ -668,7 +810,8 @@ func (s *Store) AddTestCases(ctx context.Context, projectID int64, testCaseIDs [
 		}
 		tag, err := tx.Exec(ctx,
 			`INSERT INTO project_test_cases (project_id, test_case_id, added_by)
-			 SELECT $1, id, $3 FROM test_cases WHERE id = $2 AND status <> 'Archived'
+			 SELECT $1, id, $3 FROM test_cases
+			 WHERE id = $2 AND status <> 'Archived' AND (project_id IS NULL OR project_id = $1)
 			 ON CONFLICT (project_id, test_case_id) DO NOTHING`,
 			projectID, tcID, actor.ID,
 		)
@@ -676,6 +819,26 @@ func (s *Store) AddTestCases(ctx context.Context, projectID int64, testCaseIDs [
 			return 0, err
 		}
 		added += int(tag.RowsAffected())
+	}
+
+	// Automatically link newly assigned project test cases to matching requirements (by Module or REQ-XXX code).
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO requirement_test_cases (requirement_id, test_case_id)
+		SELECT r.id, tc.id
+		FROM requirements r
+		JOIN project_test_cases ptc ON ptc.project_id = r.project_id
+		JOIN test_cases tc ON tc.id = ptc.test_case_id
+		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+		WHERE r.project_id = $1
+		  AND (
+		      (NULLIF(TRIM(tc.module), '') IS NOT NULL AND (r.title ILIKE '%' || TRIM(tc.module) || '%' OR r.description ILIKE '%' || TRIM(tc.module) || '%'))
+		      OR v.title ILIKE '%' || r.code || '%'
+		      OR v.description ILIKE '%' || r.code || '%'
+		      OR v.test_inputs ILIKE '%' || r.code || '%'
+		  )
+		ON CONFLICT (requirement_id, test_case_id) DO NOTHING
+	`, projectID); err != nil {
+		return 0, fmt.Errorf("auto-linking project traceability: %w", err)
 	}
 
 	if added > 0 {

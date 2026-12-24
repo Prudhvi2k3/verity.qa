@@ -13,11 +13,11 @@ import (
 	"time"
 )
 
-const MaxEvidenceBytes = 10 << 20 // 10 MB
+const MaxEvidenceBytes = 50 << 20 // 50 MB
 
 var (
-	ErrUnsupportedFileType = errors.New("unsupported file type; allowed: png, jpg, gif, webp, pdf, txt, log, csv, json, md")
-	ErrFileTooLarge        = errors.New("file exceeds the 10 MB size limit")
+	ErrUnsupportedFileType = errors.New("unsupported file type; allowed: png, jpg, gif, webp, mp4, webm, mov, ogg, m4v, pdf, txt, log, csv, json, md")
+	ErrFileTooLarge        = errors.New("file exceeds the 50 MB size limit")
 	ErrInvalidStoragePath  = errors.New("invalid evidence storage path")
 )
 
@@ -27,6 +27,11 @@ var allowedExtensions = map[string]bool{
 	".jpeg": true,
 	".gif":  true,
 	".webp": true,
+	".mp4":  true,
+	".webm": true,
+	".mov":  true,
+	".ogg":  true,
+	".m4v":  true,
 	".pdf":  true,
 	".txt":  true,
 	".log":  true,
@@ -78,6 +83,16 @@ func (s *LocalEvidenceStorage) Save(originalName string, r io.Reader) (string, s
 	}
 
 	contentType := http.DetectContentType(data)
+	switch ext {
+	case ".mp4", ".m4v":
+		contentType = "video/mp4"
+	case ".webm":
+		contentType = "video/webm"
+	case ".mov":
+		contentType = "video/quicktime"
+	case ".ogg":
+		contentType = "video/ogg"
+	}
 
 	randBytes := make([]byte, 8)
 	if _, err := rand.Read(randBytes); err != nil {

@@ -182,31 +182,63 @@
   </div>
 </div>
 
-<!-- Create Category Modal -->
+<!-- Create / Manage Categories Modal -->
 <div class="modal fade" id="createCategoryModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
     <div class="modal-content">
       <div class="modal-header">
-        <h2 class="modal-title fs-6 fw-semibold">Create test category</h2>
+        <h2 class="modal-title fs-6 fw-semibold">Manage test categories</h2>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
-      <form hx-post="/library/categories" hx-target="#library-content" hx-swap="outerHTML">
-        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
-        <div class="modal-body d-flex flex-column gap-3">
-          <div>
-            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Category name</label>
-            <input name="name" required placeholder="e.g. API & integrations" class="form-control form-control-sm" style="height:36px;" />
+      <div class="modal-body d-flex flex-column gap-3">
+        <form hx-post="/library/categories" hx-target="#library-content" hx-swap="outerHTML" class="border rounded p-3 d-flex flex-column gap-2">
+          <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+          <h3 class="fs-6 fw-semibold mb-1" style="font-size:12px;">Add new category</h3>
+          <div class="row g-2 align-items-end">
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:11px;font-weight:500;">Category name</label>
+              <input name="name" required placeholder="e.g. API & integrations" class="form-control form-control-sm" style="height:32px;" />
+            </div>
+            <div class="col-5">
+              <label class="form-label mb-1" style="font-size:11px;font-weight:500;">Description</label>
+              <input name="description" placeholder="Scope of test cases" class="form-control form-control-sm" style="height:32px;" />
+            </div>
+            <div class="col-3">
+              <button type="submit" class="v-btn-primary-sm w-100" style="height:32px;">Create</button>
+            </div>
           </div>
-          <div>
-            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
-            <input name="description" placeholder="Scope of test cases in this suite" class="form-control form-control-sm" style="height:36px;" />
+        </form>
+
+        <div>
+          <h3 class="fw-semibold mb-2" style="font-size:12px;">Existing categories (delete or migrate test cases)</h3>
+          <div class="v-divide-y border rounded">
+            {{range .Categories}}
+            {{$cat := .}}
+            <form hx-post="/library/categories/{{.ID}}/delete" hx-target="#library-content" hx-swap="outerHTML" class="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 py-2 m-0">
+              <input type="hidden" name="csrf_token" value="{{$.Shell.CSRFToken}}" />
+              <div class="min-w-0">
+                <span class="fw-medium" style="font-size:12px;">{{.Name}}</span>
+                {{if .Description}}<span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.Description}}</span>{{end}}
+              </div>
+              <div class="d-flex align-items-center gap-2">
+                <select name="migrate_to_category_id" class="v-filter-select" style="height:28px;font-size:11px;" aria-label="Migrate {{.Name}} cases to">
+                  <option value="0">Delete only (no migration)</option>
+                  {{range $.Categories}}
+                    {{if ne .ID $cat.ID}}
+                    <option value="{{.ID}}">Migrate cases to {{.Name}}</option>
+                    {{end}}
+                  {{end}}
+                </select>
+                <button type="submit" class="v-btn-outline-sm text-danger" style="height:28px;padding:0 8px;font-size:11px;">Delete</button>
+              </div>
+            </form>
+            {{end}}
           </div>
         </div>
-        <div class="modal-footer">
-          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="v-btn-primary-sm">Create category</button>
-        </div>
-      </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Close</button>
+      </div>
     </div>
   </div>
 </div>
@@ -242,7 +274,7 @@
           <td>
             <a href="/library/{{.ID}}" class="d-block">
               <span class="d-block fw-semibold">{{.Title}}</span>
-              <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.Code}}</span>
+              <span class="d-block" style="font-size:10px;color:var(--muted-foreground);">{{.Code}}{{if .ProjectCode}} · <span class="badge bg-secondary-subtle text-secondary-emphasis">Private · {{.ProjectCode}}</span>{{end}}</span>
             </a>
           </td>
           <td>{{.CategoryName}}</td>

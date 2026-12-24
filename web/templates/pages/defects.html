@@ -68,8 +68,8 @@
 {{if .CanCreate}}
 <div class="modal fade" id="createDefectModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content">
-      <div class="modal-header">
+    <div class="modal-content" style="max-height:85vh;">
+      <div class="modal-header flex-shrink-0">
         <div>
           <h2 class="modal-title fs-6 fw-semibold">Report defect</h2>
           <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Creates a unique BUG-XXXX record linked to your project.</p>
@@ -77,9 +77,10 @@
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <form method="post" action="/defects" enctype="multipart/form-data"
-            hx-post="/defects" hx-encoding="multipart/form-data" hx-target="#defects-content" hx-swap="outerHTML">
+            hx-post="/defects" hx-encoding="multipart/form-data" hx-target="#defects-content" hx-swap="outerHTML"
+            class="d-flex flex-column overflow-hidden" style="min-height:0;flex:1 1 auto;">
         <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
-        <div class="modal-body d-flex flex-column gap-3">
+        <div class="modal-body d-flex flex-column gap-3" style="overflow-y:auto;">
           <div class="row g-2">
             <div class="col-8">
               <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>
@@ -126,16 +127,28 @@
             </div>
           </div>
           <div class="row g-2">
-            <div class="col-6">
-              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Related test case (optional)</label>
-              <select name="test_case_id" class="form-select form-select-sm" style="height:36px;">
-                <option value="0">None</option>
+            <div class="col-7">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Related test cases (select one or more, or create below)</label>
+              <input type="search"
+                     name="q"
+                     placeholder="Search all test cases by code, title, module..."
+                     class="form-control form-control-sm mb-1"
+                     style="height:30px;font-size:11px;"
+                     hx-get="/defects/test-cases/search"
+                     hx-trigger="keyup changed delay:250ms, search"
+                     hx-target="#defect-tc-results"
+                     hx-swap="innerHTML"
+                     hx-include="[name='project_id']" />
+              <div id="defect-tc-results" class="border rounded bg-white" style="max-height:170px;overflow-y:auto;">
                 {{range .TestCases}}
-                <option value="{{.ID}}">{{.Code}} · {{.Title}}</option>
+                <label class="d-flex align-items-center gap-2 px-2 py-1 border-bottom" style="font-size:11px;cursor:pointer;">
+                  <input type="checkbox" name="test_case_ids" value="{{.ID}}" />
+                  <span class="text-truncate"><strong class="fw-semibold">{{.Code}}</strong> · {{.Title}}</span>
+                </label>
                 {{end}}
-              </select>
+              </div>
             </div>
-            <div class="col-6">
+            <div class="col-5">
               <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Failed execution (optional)</label>
               <select name="test_execution_id" class="form-select form-select-sm" style="height:36px;">
                 <option value="0">None</option>
@@ -145,6 +158,27 @@
               </select>
             </div>
           </div>
+          <details class="p-2 border rounded" style="background:var(--muted);">
+            <summary class="fw-semibold" style="font-size:11px;cursor:pointer;">+ Or create a new test case in the Library instead (if none selected above)</summary>
+            <div class="row g-2 mt-2">
+              <div class="col-6">
+                <input name="new_test_case_title" placeholder="New test case title" class="form-control form-control-sm" style="height:32px;" />
+              </div>
+              <div class="col-3">
+                <select name="new_test_case_category_id" class="form-select form-select-sm" style="height:32px;" aria-label="New test case category">
+                  {{range .Categories}}
+                  <option value="{{.ID}}">{{.Name}}</option>
+                  {{end}}
+                </select>
+              </div>
+              <div class="col-3">
+                <select name="new_test_case_scope" class="form-select form-select-sm" style="height:32px;" aria-label="New test case scope">
+                  <option value="global">Global</option>
+                  <option value="private">Private</option>
+                </select>
+              </div>
+            </div>
+          </details>
           <div>
             <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Reproduction steps (one per line)</label>
             <textarea name="reproduction_steps" rows="3" placeholder="1. Open settings&#10;2. Enter email..." class="form-control form-control-sm"></textarea>
@@ -160,8 +194,8 @@
             </div>
           </div>
           <div>
-            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Evidence attachment (optional, max 10 MB)</label>
-            <input name="evidence" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Evidence attachment (optional, max 50 MB)</label>
+            <input name="evidence" type="file" accept="image/*,video/*,.png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.ogg,.m4v,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
           </div>
         </div>
         <div class="modal-footer">

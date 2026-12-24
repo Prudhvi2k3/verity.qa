@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"verity-qa/internal/auth"
@@ -32,11 +33,16 @@ type Notification struct {
 
 // ShellData holds the shared layout data required by the base application shell.
 type ShellData struct {
-	PageTitle        string
-	BreadcrumbTitle  string
-	ActiveNav        string
-	NavItems         []NavItem
-	UserID           int64
+	PageTitle         string
+	BreadcrumbTitle   string
+	ActiveNav         string
+	NavItems          []NavItem
+	GlobalNavItems    []NavItem
+	ActiveProjectID   int64
+	ActiveProjectCode string
+	ActiveProjectName string
+	SidebarProjects   []auth.ProjectNavOption
+	UserID            int64
 	UserName         string
 	UserRole         string
 	UserRoleLabel    string
@@ -55,30 +61,49 @@ type ShellData struct {
 
 // ShellDataForUser builds ShellData populated from the authenticated session user.
 func ShellDataForUser(pageTitle, breadcrumbTitle, activeNav string, user *auth.SessionUser) ShellData {
+	var activeProjID int64
+	var activeProjCode, activeProjName string
+	var sidebarProjects []auth.ProjectNavOption
+	if user != nil {
+		activeProjID = user.ActiveProjectID
+		activeProjCode = user.ActiveProjectCode
+		activeProjName = user.ActiveProjectName
+		sidebarProjects = user.Projects
+	}
+
+	projSuffix := ""
+	if activeProjID > 0 {
+		idStr := strconv.FormatInt(activeProjID, 10)
+		projSuffix = "?project=" + idStr
+	}
+
 	items := []NavItem{
 		{Key: "overview", Label: "Overview", Href: "/", Icon: "layout-dashboard"},
+		{Key: "executions", Label: "Test executions", Href: "/executions" + projSuffix, Icon: "clipboard-check"},
+		{Key: "defects", Label: "Defects", Href: "/defects" + projSuffix, Icon: "alert-triangle"},
+		{Key: "traceability", Label: "Traceability", Href: "/traceability" + projSuffix, Icon: "git-branch"},
+		{Key: "release", Label: "Release readiness", Href: "/releases" + projSuffix, Icon: "gauge"},
+		{Key: "reports", Label: "Reports & exports", Href: "/reports" + projSuffix, Icon: "file-bar-chart-2"},
+	}
+
+	globalItems := []NavItem{
 		{Key: "projects", Label: "Projects", Href: "/projects", Icon: "folder-kanban"},
 		{Key: "library", Label: "Test case library", Href: "/library", Icon: "book-open-check"},
-		{Key: "executions", Label: "Test executions", Href: "/executions", Icon: "clipboard-check"},
-		{Key: "defects", Label: "Defects", Href: "/defects", Icon: "alert-triangle"},
-		{Key: "traceability", Label: "Traceability", Href: "/traceability", Icon: "git-branch"},
-		{Key: "release", Label: "Release readiness", Href: "/releases", Icon: "gauge"},
-		{Key: "reports", Label: "Reports & exports", Href: "/reports", Icon: "file-bar-chart-2"},
 		{Key: "import", Label: "Bulk import", Href: "/import", Icon: "upload", AdminOrLead: true},
 		{Key: "users", Label: "Users & access", Href: "/users", Icon: "users", AdminOnly: true},
 	}
 
-	var visible []NavItem
+	var visibleGlobal []NavItem
 	isAdmin := user != nil && user.Role == "admin"
 	isLeadOrAdmin := user != nil && (user.Role == "admin" || user.Role == "qa_lead")
-	for _, item := range items {
+	for _, item := range globalItems {
 		if item.AdminOnly && !isAdmin {
 			continue
 		}
 		if item.AdminOrLead && !isLeadOrAdmin {
 			continue
 		}
-		visible = append(visible, item)
+		visibleGlobal = append(visibleGlobal, item)
 	}
 
 	userName := "Guest"
@@ -95,11 +120,16 @@ func ShellDataForUser(pageTitle, breadcrumbTitle, activeNav string, user *auth.S
 	}
 
 	return ShellData{
-		PageTitle:       pageTitle,
-		BreadcrumbTitle: breadcrumbTitle,
-		ActiveNav:       activeNav,
-		NavItems:        visible,
-		UserID:          userID,
+		PageTitle:         pageTitle,
+		BreadcrumbTitle:   breadcrumbTitle,
+		ActiveNav:         activeNav,
+		NavItems:          items,
+		GlobalNavItems:    visibleGlobal,
+		ActiveProjectID:   activeProjID,
+		ActiveProjectCode: activeProjCode,
+		ActiveProjectName: activeProjName,
+		SidebarProjects:   sidebarProjects,
+		UserID:            userID,
 		UserName:        userName,
 		UserRole:        userRole,
 		UserRoleLabel:   FormatRole(userRole),

@@ -5,72 +5,78 @@
   var STORAGE_STEP = "verity_tour_step";
   var STORAGE_DONE = "verity_tour_done";
 
+  var metaBP = document.querySelector('meta[name="base-path"]');
+  var BASE_PATH = metaBP ? metaBP.getAttribute("content") : (window.location.pathname.indexOf("/verity") === 0 ? "/verity" : "");
+  function withBase(p) {
+    return BASE_PATH ? BASE_PATH + p : p;
+  }
+
   var steps = [
     {
-      path: "/",
+      path: withBase("/"),
       selector: ".v-metrics-grid",
       placement: "bottom",
       title: "Portfolio KPIs",
       body: "Track your live accessible projects, active testing cycles, reusable test cases, and open defects at a glance."
     },
     {
-      path: "/",
+      path: withBase("/"),
       selector: ".v-grid-health",
       placement: "top",
       title: "Execution health & defect risk",
       body: "Monitor 7-day Pass/Fail/Blocked trends alongside open defects broken down by severity."
     },
     {
-      path: "/",
-      selector: "#workspace-search",
+      path: withBase("/"),
+      selector: "#global-search-open-btn",
       placement: "bottom",
       title: "Quick workspace jump",
-      body: "Type here to jump straight to any section—Projects, Library, Executions, Defects, Traceability, or Releases."
+      body: "Click here (or press ⌘K / Ctrl+K) to jump straight to any section—Projects, Library, Executions, Defects, Traceability, or Releases."
     },
     {
-      path: "/projects",
+      path: withBase("/projects"),
       selector: ".v-page-header",
       placement: "bottom",
       title: "Projects & team permissions",
       body: "Create software projects, assign team members with project-level roles, and archive or restore projects anytime."
     },
     {
-      path: "/library",
+      path: withBase("/library"),
       selector: ".v-page-header",
       placement: "bottom",
       title: "Reusable test case library",
       body: "Maintain versioned test cases (v1, v2...) shared across projects. Revising a case never alters historical test runs."
     },
     {
-      path: "/executions",
+      path: withBase("/executions"),
       selector: ".v-page-header",
       placement: "bottom",
       title: "Testing instances & runs",
       body: "Create testing cycles, pull in pinned library test cases, assign QA engineers, record Pass/Fail/Blocked runs, and upload evidence."
     },
     {
-      path: "/defects",
+      path: withBase("/defects"),
       selector: ".v-page-header",
       placement: "bottom",
       title: "Defect tracking",
       body: "Log BUG-XXXX issues linked to failed test runs and test cases, attach screenshots/logs, and track resolution."
     },
     {
-      path: "/traceability",
+      path: withBase("/traceability"),
       selector: ".v-page-header",
       placement: "bottom",
       title: "Requirements traceability",
       body: "Map product requirements (REQ-XXX) to test cases, monitor latest execution results, and spot uncovered gaps."
     },
     {
-      path: "/releases",
+      path: withBase("/releases"),
       selector: ".v-page-header",
       placement: "bottom",
       title: "Release readiness gates",
       body: "Automatically evaluate release readiness from 100% test completion and zero unresolved Critical/High defects."
     },
     {
-      path: "/import",
+      path: withBase("/import"),
       selector: ".v-page-header",
       placement: "bottom",
       title: "Bulk import & Excel integration",
@@ -239,7 +245,7 @@
     if (stored >= 0) {
       activeIdx = stored;
       renderStep(stored);
-    } else if (!localStorage.getItem(STORAGE_DONE) && window.location.pathname === "/") {
+    } else if (!localStorage.getItem(STORAGE_DONE) && window.location.pathname === withBase("/")) {
       goToStep(0);
     }
   });

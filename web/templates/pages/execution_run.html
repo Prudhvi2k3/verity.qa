@@ -84,6 +84,11 @@
         <h2 class="v-panel-title">Test specification (v{{.CaseItem.VersionNumber}})</h2>
         <p class="v-panel-subtitle">Assigned to: {{if .CaseItem.AssigneeName}}{{.CaseItem.AssigneeName}}{{else}}Unassigned{{end}}</p>
       </div>
+      {{if .CanEditSpec}}
+      <button type="button" class="v-btn-outline-sm" data-bs-toggle="modal" data-bs-target="#editCaseSpecModal">
+        {{template "icon" "edit-3"}} Edit specification
+      </button>
+      {{end}}
     </div>
     <div class="p-3 d-flex flex-column gap-3" style="font-size:12px;">
       <div>
@@ -132,7 +137,7 @@
           class="p-3 d-flex flex-column gap-3">
       <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
       <div>
-        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Execution status</label>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Execution status <span class="text-danger">*</span></label>
         <select name="status" required class="form-select form-select-sm" style="height:36px;">
           {{range .ExecStatues}}
           <option value="{{.}}" {{if eq . $.CaseItem.LatestStatus}}selected{{end}}>{{.}}</option>
@@ -140,17 +145,17 @@
         </select>
       </div>
       <div>
-        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Actual result</label>
-        <textarea name="actual_result" rows="2" placeholder="Describe what actually happened during execution" class="form-control form-control-sm"></textarea>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Actual result <span class="text-danger">*</span></label>
+        <textarea name="actual_result" rows="2" required placeholder="Describe what actually happened during execution" class="form-control form-control-sm"></textarea>
       </div>
       <div>
-        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Execution notes</label>
-        <textarea name="notes" rows="2" placeholder="Environment details, observations, or blockers" class="form-control form-control-sm"></textarea>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Execution notes <span class="text-danger">*</span></label>
+        <textarea name="notes" rows="2" required placeholder="Environment details, observations, or blockers" class="form-control form-control-sm"></textarea>
       </div>
       <div>
-        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Attach evidence (optional, max 10 MB)</label>
-        <input name="evidence" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
-        <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Allowed: PNG, JPG, GIF, WEBP, PDF, TXT, LOG, CSV, JSON, MD</p>
+        <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Attach evidence (optional, multiple files, max 50 MB each)</label>
+        <input name="evidence" type="file" multiple accept="image/*,video/*,.png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.ogg,.m4v,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
+        <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Allowed: Images, Videos (MP4, WebM, MOV, OGG), PDF, TXT, LOG, CSV, JSON, MD</p>
       </div>
       <button type="submit" class="v-btn-primary-sm justify-content-center" style="height:36px;">
         Save execution record
@@ -193,9 +198,14 @@
       {{if .Evidence}}
       <div class="mt-2 d-flex flex-wrap gap-2">
         {{range .Evidence}}
-        <a href="/executions/evidence/{{.ID}}" class="v-btn-xs">
-          {{.Code}} · {{.FileName}}
-        </a>
+        <button type="button"
+                data-evidence-preview
+                data-url="/executions/evidence/{{.ID}}"
+                data-name="{{.FileName}}"
+                data-ctype="{{.ContentType}}"
+                class="v-btn-xs">
+          {{template "icon" "eye"}} {{.Code}} · {{.FileName}}
+        </button>
         {{end}}
       </div>
       {{end}}
@@ -205,6 +215,78 @@
     {{end}}
   </div>
 </section>
+{{if .CanEditSpec}}
+<div class="modal fade" id="editCaseSpecModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title fs-6 fw-semibold">Edit {{.CaseItem.TestCaseCode}} (creates global v{{add .CaseItem.VersionNumber 1}})</h2>
+          <p class="mb-0" style="font-size:12px;color:var(--muted-foreground);">Available because this case is still Not run. Saves to the global library and syncs all active Not-run instances.</p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form hx-post="/executions/{{.Instance.ID}}/cases/{{.CaseItem.ID}}/edit" hx-target="#execution-run-content" hx-swap="innerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>
+            <input name="title" required value="{{.CaseItem.Title}}" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Description</label>
+            <input name="description" value="{{.CaseItem.Description}}" class="form-control form-control-sm" style="height:36px;" />
+          </div>
+          <div class="row g-2">
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Category</label>
+              <select name="category_id" class="form-select form-select-sm" style="height:36px;">
+                {{range .Categories}}
+                <option value="{{.ID}}" {{if eq .Name $.CaseItem.CategoryName}}selected{{end}}>{{.Name}}</option>
+                {{end}}
+              </select>
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Module</label>
+              <input name="module" value="{{.CaseItem.Module}}" class="form-control form-control-sm" style="height:36px;" />
+            </div>
+            <div class="col-4">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Priority</label>
+              <select name="priority" class="form-select form-select-sm" style="height:36px;">
+                {{range .Priorities}}
+                <option value="{{.}}" {{if eq . $.CaseItem.Priority}}selected{{end}}>{{.}}</option>
+                {{end}}
+              </select>
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Preconditions</label>
+              <textarea name="preconditions" rows="2" class="form-control form-control-sm">{{.CaseItem.Preconditions}}</textarea>
+            </div>
+            <div class="col-6">
+              <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Test inputs</label>
+              <textarea name="test_inputs" rows="2" class="form-control form-control-sm">{{.CaseItem.TestInputs}}</textarea>
+            </div>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Ordered test steps (one per line)</label>
+            <textarea name="steps" rows="4" required class="form-control form-control-sm">{{.StepsText}}</textarea>
+          </div>
+          <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Expected result</label>
+            <textarea name="expected_result" rows="2" required class="form-control form-control-sm">{{.CaseItem.ExpectedResult}}</textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="v-btn-outline-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="v-btn-primary-sm">Save &amp; sync revision</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
 <script>
   if (!window.__verityCaseNavBound) {
     window.__verityCaseNavBound = true;

@@ -17,11 +17,13 @@
     var rows = scope.querySelectorAll("tbody tr");
     var items = rows.length > 0 ? rows : scope.querySelectorAll("[data-filter-item]");
     var visible = 0;
+    var total = 0;
 
     items.forEach(function (item) {
       if (item.tagName === "TR" && item.querySelector("td[colspan]")) {
         return;
       }
+      total++;
 
       var show = true;
       if (query) {
@@ -58,7 +60,7 @@
 
     var countEl = scope.querySelector("[data-filter-count]");
     if (countEl) {
-      countEl.textContent = visible + " shown";
+      countEl.textContent = visible + " / " + total + " shown";
     }
   }
 

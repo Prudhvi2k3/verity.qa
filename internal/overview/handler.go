@@ -26,6 +26,12 @@ func (h *Handler) ShowOverview(w http.ResponseWriter, r *http.Request) {
 	data := SampleOverviewData()
 	data.Shell = web.ShellDataForUser("Overview | Verity QA", "Overview", "overview", actor)
 	data.Header.Eyebrow = time.Now().Format("Monday, January 2, 2006")
+	if actor != nil && actor.ActiveProjectID > 0 {
+		data.Header.Title = actor.ActiveProjectName + " · Overview"
+		data.Header.Description = "Project-scoped quality metrics, execution health, defects, and release readiness for " + actor.ActiveProjectCode + "."
+		data.Header.ActionHref = fmt.Sprintf("/projects/%d", actor.ActiveProjectID)
+		data.Header.ActionLabel = "Manage project"
+	}
 
 	if h.repo != nil {
 		if stats, err := h.repo.LoadDashboard(r.Context(), actor); err == nil {

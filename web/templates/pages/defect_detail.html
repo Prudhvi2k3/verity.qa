@@ -24,6 +24,14 @@
       <span class="v-status-badge {{statusClass .Defect.Status}}"><span class="v-status-dot"></span>{{.Defect.Status}}</span>
     </div>
     {{if .Defect.Description}}<p class="v-page-desc">{{.Defect.Description}}</p>{{end}}
+    {{if .Defect.LinkedCases}}
+    <div class="d-flex flex-wrap align-items-center gap-1 mt-2">
+      <span style="font-size:11px;color:var(--muted-foreground);">Linked test cases:</span>
+      {{range .Defect.LinkedCases}}
+      <a href="/library/{{.ID}}" class="v-btn-xs">{{.Code}} · {{.Title}}</a>
+      {{end}}
+    </div>
+    {{end}}
   </div>
   {{if .CanEdit}}
   <div class="d-flex flex-shrink-0 align-items-center gap-2">
@@ -94,7 +102,12 @@
       <div class="p-3">
         <div class="d-flex flex-wrap gap-2 mb-3">
           {{range .Evidence}}
-          <a href="/defects/evidence/{{.ID}}" class="v-btn-xs">{{.Code}} · {{.FileName}}</a>
+          <button type="button"
+                  data-evidence-preview
+                  data-url="/defects/evidence/{{.ID}}"
+                  data-name="{{.FileName}}"
+                  data-ctype="{{.ContentType}}"
+                  class="v-btn-xs">{{template "icon" "eye"}} {{.Code}} · {{.FileName}}</button>
           {{else}}
           <span style="font-size:11px;color:var(--muted-foreground);">No attachments uploaded yet.</span>
           {{end}}
@@ -105,7 +118,7 @@
               hx-target="#defect-detail-content" hx-swap="innerHTML"
               class="d-flex align-items-center gap-2 border-top pt-2">
           <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
-          <input name="evidence" type="file" required accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
+          <input name="evidence" type="file" multiple required accept="image/*,video/*,.png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.ogg,.m4v,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
           <button type="submit" class="v-btn-outline-sm flex-shrink-0">Upload</button>
         </form>
         {{end}}

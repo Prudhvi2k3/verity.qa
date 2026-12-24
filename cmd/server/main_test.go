@@ -148,6 +148,10 @@ func (m *memProjectRepo) GetDetail(_ context.Context, projectID int64, actor *au
 	return projects.Project{}, nil, nil, "", projects.ErrProjectNotFound
 }
 
+func (m *memProjectRepo) GetProjectDashboard(_ context.Context, _ int64) (projects.ProjectStats, []projects.ProjectInstanceSummary, error) {
+	return projects.ProjectStats{TotalInstances: 1, ActiveInstances: 1, ApplicableCases: 2, PassedCases: 1, CompletionPct: 50}, nil, nil
+}
+
 func (m *memProjectRepo) Create(_ context.Context, in projects.CreateInput, actor *auth.SessionUser) (projects.Project, error) {
 	if !projects.CanCreateProject(actor) {
 		return projects.Project{}, projects.ErrForbidden
@@ -540,6 +544,18 @@ func (m *memExecutionRepo) RecordExecution(_ context.Context, instanceID, caseIt
 	}
 	return rec, nil
 }
+func (m *memExecutionRepo) AddExecutionEvidence(_ context.Context, _, caseItemID, execID int64, ev executions.NewEvidenceInput, _ *auth.SessionUser) error {
+	evID := int64(len(m.evidence) + 1)
+	item := executions.EvidenceItem{
+		ID: evID, Code: fmt.Sprintf("EV-%d", 2000+evID), ExecutionID: execID,
+		FileName: ev.FileName, ContentType: ev.ContentType, FileSizeBytes: ev.FileSizeBytes, StorageKey: ev.StorageKey,
+	}
+	m.evidence[evID] = item
+	if recs := m.history[caseItemID]; len(recs) > 0 {
+		m.history[caseItemID][0].Evidence = append(m.history[caseItemID][0].Evidence, item)
+	}
+	return nil
+}
 func (m *memExecutionRepo) GetEvidenceForDownload(_ context.Context, evidenceID int64, actor *auth.SessionUser) (executions.EvidenceItem, error) {
 	ev, ok := m.evidence[evidenceID]
 	if !ok {
@@ -751,6 +767,12 @@ func (m *memTraceRepo) UnlinkTestCase(_ context.Context, reqID, _ int64, actor *
 	m.reqs[0].CoverageLabel = "Uncovered"
 	return nil
 }
+func (m *memTraceRepo) AutoLink(_ context.Context, _ int64, actor *auth.SessionUser) (int, error) {
+	if actor == nil || (actor.Role != "admin" && actor.Role != "qa_lead") {
+		return 0, traceability.ErrForbidden
+	}
+	return 1, nil
+}
 
 type memReleaseRepo struct {
 	items    []releases.Release
@@ -838,6 +860,29 @@ func (m *memLibraryRepo) CreateCategory(_ context.Context, name, desc string, ac
 	c := library.Category{ID: int64(len(m.cats) + 1), Name: name, Description: desc}
 	m.cats = append(m.cats, c)
 	return c, nil
+}
+func (m *memLibraryRepo) DeleteCategory(_ context.Context, categoryID, migrateToCategoryID int64, actor *auth.SessionUser) error {
+	if !library.CanManageLibrary(actor) {
+		return library.ErrForbidden
+	}
+	if migrateToCategoryID > 0 {
+		for i := range m.cases {
+			if m.cases[i].CategoryID == categoryID {
+				m.cases[i].CategoryID = migrateToCategoryID
+			}
+		}
+	}
+	var kept []library.Category
+	for _, c := range m.cats {
+		if c.ID != categoryID {
+			kept = append(kept, c)
+		}
+	}
+	m.cats = kept
+	return nil
+}
+func (m *memLibraryRepo) ListVisibleProjects(_ context.Context, _ *auth.SessionUser) ([]library.ProjectOption, error) {
+	return []library.ProjectOption{{ID: 1, Code: "PRJ-001", Name: "TaskHub"}}, nil
 }
 func (m *memLibraryRepo) Summary(_ context.Context) (library.SummaryStats, error) {
 	var s library.SummaryStats
@@ -1367,8 +1412,19 @@ func TestExecutionsWorkflowAndPermissions(t *testing.T) {
 		t.Fatalf("expected 403 for qa_engineer transitioning instance, got %d", recTrans.Code)
 	}
 
+	// Missing actual_result or notes is rejected with validation error.
+	badRunForm := url.Values{"status": {"Passed"}, "csrf_token": {"eng-csrf"}}
+	reqBadRun := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(badRunForm.Encode()))
+	reqBadRun.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBadRun.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recBadRun := httptest.NewRecorder()
+	router.ServeHTTP(recBadRun, reqBadRun)
+	if !strings.Contains(recBadRun.Body.String(), "Actual result and execution notes are required.") {
+		t.Fatalf("expected validation error when actual_result/notes missing")
+	}
+
 	// QA engineer records attempt 1 (In progress) and attempt 2 (Failed + evidence upload).
-	run1Form := url.Values{"status": {"In progress"}, "actual_result": {"Started"}, "csrf_token": {"eng-csrf"}}
+	run1Form := url.Values{"status": {"In progress"}, "actual_result": {"Started"}, "notes": {"Testing on Staging"}, "csrf_token": {"eng-csrf"}}
 	reqRun1 := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(run1Form.Encode()))
 	reqRun1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	reqRun1.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
@@ -1413,7 +1469,7 @@ func TestExecutionsWorkflowAndPermissions(t *testing.T) {
 	if !strings.Contains(recRunPage.Body.String(), `value="Not applicable"`) {
 		t.Fatal("expected Not applicable execution status option")
 	}
-	notApplicableForm := url.Values{"status": {"Not applicable"}, "csrf_token": {"eng-csrf"}}
+	notApplicableForm := url.Values{"status": {"Not applicable"}, "actual_result": {"Feature disabled in this build"}, "notes": {"Skipped per release scope"}, "csrf_token": {"eng-csrf"}}
 	reqNotApplicable := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(notApplicableForm.Encode()))
 	reqNotApplicable.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	reqNotApplicable.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
@@ -1452,6 +1508,7 @@ func TestDefectsAndReports(t *testing.T) {
 	bmw := multipart.NewWriter(&badBody)
 	_ = bmw.WriteField("csrf_token", "eng-csrf")
 	_ = bmw.WriteField("project_id", "1")
+	_ = bmw.WriteField("test_case_id", "1")
 	_ = bmw.WriteField("title", "Unauthorized bug")
 	_ = bmw.WriteField("severity", "High")
 	_ = bmw.WriteField("priority", "P1")
@@ -1852,5 +1909,161 @@ func TestExecutionCasePrevNextNavigation(t *testing.T) {
 	router.ServeHTTP(recSecond, reqSecond)
 	if recSecond.Code != http.StatusOK || !strings.Contains(recSecond.Body.String(), "prev-case-link") || !strings.Contains(recSecond.Body.String(), instURL+"/cases/100") {
 		t.Fatalf("expected prev-case-link to %s/cases/100 on second case, got %d", instURL, recSecond.Code)
+	}
+}
+
+func TestCategoryDeleteMigrateAndDefectLibraryCreation(t *testing.T) {
+	router, _, _ := setupTestRouter(t, stubPinger{})
+
+	// 1. Create a second category, then delete it migrating cases to category 1.
+	catForm := url.Values{"csrf_token": {"admin-csrf"}, "name": {"Legacy"}}
+	reqCat := httptest.NewRequest(http.MethodPost, "/library/categories", strings.NewReader(catForm.Encode()))
+	reqCat.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCat.Header.Set("HX-Request", "true")
+	reqCat.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recCat := httptest.NewRecorder()
+	router.ServeHTTP(recCat, reqCat)
+	if recCat.Code != http.StatusOK {
+		t.Fatalf("expected 200 creating category, got %d", recCat.Code)
+	}
+
+	delCatForm := url.Values{"csrf_token": {"admin-csrf"}, "migrate_to_category_id": {"1"}}
+	reqDelCat := httptest.NewRequest(http.MethodPost, "/library/categories/2/delete", strings.NewReader(delCatForm.Encode()))
+	reqDelCat.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDelCat.Header.Set("HX-Request", "true")
+	reqDelCat.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recDelCat := httptest.NewRecorder()
+	router.ServeHTTP(recDelCat, reqDelCat)
+	if recDelCat.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting+migrating category, got %d", recDelCat.Code)
+	}
+
+	// 2. Defect without test_case_id AND without new_test_case_title is rejected (422).
+	badDef := url.Values{
+		"csrf_token": {"admin-csrf"},
+		"project_id": {"1"},
+		"title":      {"Missing link bug"},
+		"severity":   {"Medium"},
+		"priority":   {"P2"},
+	}
+	reqBadDef := httptest.NewRequest(http.MethodPost, "/defects", strings.NewReader(badDef.Encode()))
+	reqBadDef.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBadDef.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recBadDef := httptest.NewRecorder()
+	router.ServeHTTP(recBadDef, reqBadDef)
+	if recBadDef.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 when defect has no test case and no new title, got %d", recBadDef.Code)
+	}
+
+	// 3. Defect with new_test_case_title creates a library test case and links it.
+	goodDef := url.Values{
+		"csrf_token":               {"admin-csrf"},
+		"project_id":               {"1"},
+		"title":                    {"Checkout crash"},
+		"severity":                 {"High"},
+		"priority":                 {"P1"},
+		"new_test_case_title":      {"Verify checkout flow"},
+		"new_test_case_category_id": {"1"},
+	}
+	reqGoodDef := httptest.NewRequest(http.MethodPost, "/defects", strings.NewReader(goodDef.Encode()))
+	reqGoodDef.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqGoodDef.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recGoodDef := httptest.NewRecorder()
+	router.ServeHTTP(recGoodDef, reqGoodDef)
+	if recGoodDef.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 creating defect with new test case, got %d", recGoodDef.Code)
+	}
+
+	// 4. Traceability auto-link endpoint succeeds.
+	autoForm := url.Values{"csrf_token": {"admin-csrf"}, "project_id": {"1"}}
+	reqAuto := httptest.NewRequest(http.MethodPost, "/traceability/auto-link", strings.NewReader(autoForm.Encode()))
+	reqAuto.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqAuto.Header.Set("HX-Request", "true")
+	reqAuto.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recAuto := httptest.NewRecorder()
+	router.ServeHTTP(recAuto, reqAuto)
+	if recAuto.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /traceability/auto-link, got %d", recAuto.Code)
+	}
+}
+
+func TestBasePathVeritySlug(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Clean(filepath.Join(wd, "..", "..")))
+
+	renderer, err := web.NewRenderer("web/templates")
+	if err != nil {
+		t.Fatalf("NewRenderer failed: %v", err)
+	}
+	authStore := &memSessionStore{
+		users: map[string]*auth.SessionUser{
+			"admin-tok": {ID: 1, Email: "admin@verity.qa", FullName: "Admin User", Role: "admin", IsActive: true, Initials: "AU", CSRFToken: "admin-csrf"},
+		},
+	}
+	uRepo := &memUserRepo{list: []users.User{{ID: 1, Email: "admin@verity.qa", FullName: "Admin User", Role: "admin", IsActive: true, Initials: "AU"}}}
+	pRepo := &memProjectRepo{
+		items:   []projects.Project{{ID: 1, Code: "PRJ-001", Name: "TaskHub", Status: "Active", OwnerID: 1, OwnerName: "Admin User", Initials: "TH", UpdatedAt: time.Now()}},
+		members: map[int64][]projects.Member{1: {{ProjectID: 1, UserID: 1, FullName: "Admin User", ProjectRole: "project_owner"}}},
+	}
+	lRepo := &memLibraryRepo{cats: []library.Category{{ID: 1, Name: "Functional"}}, versions: make(map[int64][]library.Version)}
+	eRepo := &memExecutionRepo{cases: make(map[int64][]executions.InstanceCase), history: make(map[int64][]executions.ExecutionRecord), evidence: make(map[int64]executions.EvidenceItem), projRepo: pRepo}
+	dRepo := &memDefectRepo{evidence: make(map[int64][]executions.EvidenceItem), byEvID: make(map[int64]executions.EvidenceItem), projRepo: pRepo}
+	tRepo := &memTraceRepo{linked: make(map[int64][]traceability.LinkedTestCase), projRepo: pRepo}
+	rRepo := &memReleaseRepo{projRepo: pRepo}
+
+	router := newRouter(AppDeps{
+		BasePath:      "/verity",
+		Renderer:      renderer,
+		Pinger:        stubPinger{},
+		AuthStore:     authStore,
+		UserRepo:      uRepo,
+		ProjectRepo:   pRepo,
+		LibraryRepo:   lRepo,
+		ExecutionRepo: eRepo,
+		DefectRepo:    dRepo,
+		TraceRepo:     tRepo,
+		ReleaseRepo:   rRepo,
+		ReportRepo:    stubReportRepo{},
+		OverviewRepo:  stubOverviewRepo{},
+	})
+
+	// GET / redirects to /verity/
+	reqRoot := httptest.NewRequest(http.MethodGet, "/", nil)
+	recRoot := httptest.NewRecorder()
+	router.ServeHTTP(recRoot, reqRoot)
+	if recRoot.Code != http.StatusFound || recRoot.Header().Get("Location") != "/verity/" {
+		t.Fatalf("expected 302 -> /verity/, got %d %q", recRoot.Code, recRoot.Header().Get("Location"))
+	}
+
+	// GET /verity/login rewrites action and static URLs
+	reqLogin := httptest.NewRequest(http.MethodGet, "/verity/login", nil)
+	recLogin := httptest.NewRecorder()
+	router.ServeHTTP(recLogin, reqLogin)
+	if recLogin.Code != http.StatusOK || !strings.Contains(recLogin.Body.String(), `action="/verity/login"`) {
+		t.Fatalf("expected 200 with rewritten /verity/login action, got %d", recLogin.Code)
+	}
+
+	// GET /verity/ unauthenticated redirects to /verity/login
+	reqUnauth := httptest.NewRequest(http.MethodGet, "/verity/", nil)
+	recUnauth := httptest.NewRecorder()
+	router.ServeHTTP(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusSeeOther || recUnauth.Header().Get("Location") != "/verity/login" {
+		t.Fatalf("expected 303 -> /verity/login, got %d %q", recUnauth.Code, recUnauth.Header().Get("Location"))
+	}
+
+	// GET /verity/projects authenticated rewrites links and omits removed sidebar cards
+	reqProj := httptest.NewRequest(http.MethodGet, "/verity/projects", nil)
+	reqProj.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recProj := httptest.NewRecorder()
+	router.ServeHTTP(recProj, reqProj)
+	body := recProj.Body.String()
+	if recProj.Code != http.StatusOK || !strings.Contains(body, `href="/verity/projects/1"`) {
+		t.Fatalf("expected 200 with /verity/projects/1 link, got %d", recProj.Code)
+	}
+	if strings.Contains(body, "Quality operations workspace") || strings.Contains(body, "Review assessments") {
+		t.Fatalf("expected removed sidebar items to be absent")
 	}
 }

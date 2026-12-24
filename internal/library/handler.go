@@ -18,6 +18,7 @@ type ListPageData struct {
 	Summary    SummaryStats
 	Result     ListResult
 	Categories []Category
+	Projects   []ProjectOption
 	Priorities []string
 	Statuses   []string
 	Filter     ListFilter
@@ -34,6 +35,7 @@ type DetailPageData struct {
 	SelectedVersion Version
 	StepsText       string
 	Categories      []Category
+	Projects        []ProjectOption
 	Priorities      []string
 	Statuses        []string
 	CanManage       bool
@@ -204,9 +206,15 @@ func (h *Handler) UpdateTestCase(w http.ResponseWriter, r *http.Request) {
 	}
 
 	catID, _ := strconv.ParseInt(r.FormValue("category_id"), 10, 64)
+	var projPtr *int64
+	if r.Form.Has("project_id") {
+		pid, _ := strconv.ParseInt(r.FormValue("project_id"), 10, 64)
+		projPtr = &pid
+	}
 	steps := ParseSteps(r.FormValue("steps"))
 	input := UpdateInput{
 		Code:           strings.TrimSpace(r.FormValue("code")),
+		ProjectID:      projPtr,
 		Title:          strings.TrimSpace(r.FormValue("title")),
 		Description:    strings.TrimSpace(r.FormValue("description")),
 		CategoryID:     catID,
@@ -275,11 +283,48 @@ func (h *Handler) ArchiveTestCase(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/library/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
+// DeleteCategory handles POST /library/categories/{id}/delete.
+func (h *Handler) DeleteCategory(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	if !CanManageLibrary(actor) {
+		h.renderListError(w, r, actor, http.StatusForbidden, "Only administrators and QA leads can manage categories.")
+		return
+	}
+	catID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || catID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.renderListError(w, r, actor, http.StatusBadRequest, "Invalid form submission.")
+		return
+	}
+	migrateToID, _ := strconv.ParseInt(r.FormValue("migrate_to_category_id"), 10, 64)
+
+	if err := h.repo.DeleteCategory(r.Context(), catID, migrateToID, actor); err != nil {
+		h.renderListError(w, r, actor, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	data, _ := h.buildListData(r, actor, ListFilter{Page: 1, PageSize: 10}, "Category deleted.", "")
+	if web.IsHTMX(r) {
+		w.Header().Set("HX-Trigger", "closeModals")
+		h.renderer.RenderBlock(w, http.StatusOK, "library.html", "library_content", data)
+		return
+	}
+	http.Redirect(w, r, "/library", http.StatusSeeOther)
+}
+
 func (h *Handler) buildListData(r *http.Request, actor *auth.SessionUser, filter ListFilter, notice, errMsg string) (ListPageData, error) {
+	if actor != nil {
+		filter.VisibleToUserID = actor.ID
+		filter.VisibleIsAdmin = actor.Role == "admin"
+	}
 	cats, err := h.repo.ListCategories(r.Context())
 	if err != nil {
 		return ListPageData{}, err
 	}
+	projs, _ := h.repo.ListVisibleProjects(r.Context(), actor)
 	summary, err := h.repo.Summary(r.Context())
 	if err != nil {
 		return ListPageData{}, err
@@ -293,6 +338,7 @@ func (h *Handler) buildListData(r *http.Request, actor *auth.SessionUser, filter
 		Summary:    summary,
 		Result:     result,
 		Categories: cats,
+		Projects:   projs,
 		Priorities: ValidPriorities,
 		Statuses:   ValidStatuses,
 		Filter:     filter,
@@ -314,6 +360,7 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 	}
 
 	cats, _ := h.repo.ListCategories(r.Context())
+	projs, _ := h.repo.ListVisibleProjects(r.Context(), actor)
 	data := DetailPageData{
 		Shell:           web.ShellDataForUser(tc.Code+" | Verity QA", tc.Code, "library", actor),
 		TestCase:        tc,
@@ -321,6 +368,7 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 		SelectedVersion: selected,
 		StepsText:       strings.Join(tc.Steps, "\n"),
 		Categories:      cats,
+		Projects:        projs,
 		Priorities:      ValidPriorities,
 		Statuses:        ValidStatuses,
 		CanManage:       CanManageLibrary(actor),

@@ -23,7 +23,9 @@
 <div role="status" class="v-notice-pass mb-3">
   <span>
     12-sheet workbook import completed:
-    <strong>{{.Summary.TestCasesCreated}}</strong> test cases created ({{.Summary.TestCasesSkipped}} skipped),
+    <strong>{{.Summary.TestCasesCreated}}</strong> test cases created,
+    <strong>{{.Summary.TestCasesUpdated}}</strong> updated (new versions),
+    <strong>{{.Summary.TestCasesSkipped}}</strong> unchanged skipped,
     <strong>{{.Summary.InstancesCreated}}</strong> testing instances created,
     <strong>{{.Summary.ExecutionsCreated}}</strong> executions recorded,
     <strong>{{.Summary.EvidenceCreated}}</strong> evidence links,
@@ -41,6 +43,37 @@
     <strong>{{.BulkSummary.Created}}</strong> created,
     <strong>{{.BulkSummary.Skipped}}</strong> skipped (duplicate codes).
   </span>
+</div>
+{{end}}
+
+{{if .ModifiedCases}}
+<div class="v-table-wrap mb-3">
+  <div class="border-bottom px-3 py-2 d-flex align-items-center justify-content-between">
+    <span class="fw-semibold" style="font-size:12px;color:var(--status-blocked);">Modified existing test cases detected ({{len .ModifiedCases}})</span>
+    <span style="font-size:11px;color:var(--muted-foreground);">Check "Create new versions for modified test cases" below and re-upload to confirm v+1 creation</span>
+  </div>
+  <div class="table-responsive">
+    <table class="v-table">
+      <thead>
+        <tr>
+          <th>Code</th>
+          <th>Title</th>
+          <th>Current version</th>
+          <th>Changed fields</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .ModifiedCases}}
+        <tr>
+          <td class="fw-semibold">{{.Code}}</td>
+          <td>{{.Title}}</td>
+          <td>v{{.CurrentVersion}} → v{{add .CurrentVersion 1}}</td>
+          <td style="font-size:11px;">{{range $i, $f := .ChangedFields}}{{if $i}}, {{end}}{{$f}}{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
 </div>
 {{end}}
 
@@ -95,6 +128,10 @@
         <label class="form-label mb-1" style="font-size:12px;font-weight:500;">QA Workbook (.xlsx, max 15 MB)</label>
         <input name="workbook" type="file" accept=".xlsx" required class="form-control form-control-sm" />
       </div>
+      <label class="d-flex align-items-center gap-2" style="font-size:12px;cursor:pointer;">
+        <input type="checkbox" name="update_existing" value="1" {{if .UpdateExisting}}checked{{end}} />
+        <span>Create new versions (v+1) for modified existing test cases</span>
+      </label>
       <div>
         <button type="submit" class="v-btn-primary-sm" style="height:36px;">Validate &amp; import workbook</button>
       </div>

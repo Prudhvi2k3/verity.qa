@@ -1,34 +1,22 @@
 {{define "topbar"}}
 <header class="v-topbar">
-  <div class="d-flex align-items-center gap-3 min-w-0">
-    <button id="sidebar-expand-btn" type="button" aria-label="Expand sidebar" class="v-icon-btn d-none">
-      {{template "icon" "panel-left-open"}}
-    </button>
-    <div class="v-breadcrumb">
-      <span class="v-breadcrumb-muted">{{.WorkspaceName}}</span>
-      <span style="color:var(--muted-foreground);opacity:0.6">{{template "icon" "chevron-right"}}</span>
-      <span class="v-breadcrumb-current">{{.BreadcrumbTitle}}</span>
-    </div>
+  <div class="d-flex align-items-center gap-2 min-w-0">
+    <nav aria-label="Global navigation" class="d-flex align-items-center gap-1 overflow-x-auto">
+      {{range .GlobalNavItems}}
+      <a href="{{.Href}}"
+         class="d-inline-flex align-items-center gap-1 px-2 py-1 rounded {{if eq .Key $.ActiveNav}}bg-light fw-semibold{{end}}"
+         style="font-size:12px;color:var(--foreground);text-decoration:none;white-space:nowrap;">
+        {{template "icon" .Icon}}
+        <span>{{.Label}}</span>
+      </a>
+      {{end}}
+    </nav>
   </div>
 
   <div class="v-topbar-right">
-    <div class="v-search-wrap d-none d-sm-block">
-      <span class="v-search-icon">{{template "icon" "search"}}</span>
-      <input id="workspace-search" type="search" aria-label="Search workspace" placeholder="Search projects, tests, defects..." class="v-search-input" />
-      <button id="workspace-search-clear" type="button" aria-label="Clear search" class="v-search-clear d-none">
-        {{template "icon" "x"}}
-      </button>
-      <div id="workspace-search-results" class="v-popover v-search-results d-none">
-        {{range .NavItems}}
-        <a href="{{.Href}}" data-search-label="{{.Label}}" class="v-search-item">
-          <span style="color:var(--muted-foreground)">{{template "icon" .Icon}}</span>
-          <span>{{.Label}}</span>
-        </a>
-        {{end}}
-        <p id="workspace-search-empty" class="d-none mb-0 px-2 py-2" style="font-size:12px;color:var(--muted-foreground);">No matching sections</p>
-      </div>
-    </div>
-
+    <button id="global-search-open-btn" type="button" data-bs-toggle="modal" data-bs-target="#globalSearchModal" aria-label="Search workspace" title="Search workspace (⌘K)" class="v-icon-btn" style="padding:8px;">
+      {{template "icon" "search"}}
+    </button>
     <button id="notif-toggle-btn" type="button" aria-label="Notifications" class="v-icon-btn position-relative" style="padding:8px;">
       {{template "icon" "bell"}}
       <span class="v-notif-dot"></span>
@@ -36,8 +24,6 @@
     <button id="start-tour-btn" type="button" aria-label="Start guided tour" title="Start guided tour" class="v-icon-btn" style="padding:8px;">
       {{template "icon" "circle-help"}}
     </button>
-    <span class="v-divider-v d-none d-sm-block"></span>
-    <span class="v-build-tag d-none d-sm-inline">{{.BuildTag}}</span>
 
     <div id="notif-popover" class="v-popover v-notif-popover d-none">
       <div class="d-flex align-items-center justify-content-between">

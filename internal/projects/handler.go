@@ -2,6 +2,7 @@ package projects
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"verity-qa/internal/auth"
 	"verity-qa/internal/library"
+	"verity-qa/internal/overview"
 	"verity-qa/internal/users"
 	"verity-qa/internal/web"
 )
@@ -32,6 +34,9 @@ type ListPageData struct {
 type DetailPageData struct {
 	Shell        web.ShellData
 	Project      Project
+	Stats        ProjectStats
+	Overview     *overview.DashboardStats
+	Instances    []ProjectInstanceSummary
 	Members      []Member
 	TestCases    []ProjectTestCase
 	AssignedMap  map[int64]bool
@@ -49,15 +54,22 @@ type DetailPageData struct {
 
 // Handler serves project portfolio and workspace management endpoints.
 type Handler struct {
-	repo        Repository
-	userRepo    users.Repository
-	libraryRepo library.Repository
-	renderer    *web.Renderer
+	repo         Repository
+	userRepo     users.Repository
+	libraryRepo  library.Repository
+	overviewRepo overview.Repository
+	renderer     *web.Renderer
 }
 
 // NewHandler creates a projects Handler.
-func NewHandler(repo Repository, userRepo users.Repository, libraryRepo library.Repository, renderer *web.Renderer) *Handler {
-	return &Handler{repo: repo, userRepo: userRepo, libraryRepo: libraryRepo, renderer: renderer}
+func NewHandler(repo Repository, userRepo users.Repository, libraryRepo library.Repository, overviewRepo overview.Repository, renderer *web.Renderer) *Handler {
+	return &Handler{repo: repo, userRepo: userRepo, libraryRepo: libraryRepo, overviewRepo: overviewRepo, renderer: renderer}
+}
+
+// ShowProjectForID renders a project's unified overview & status page with the specified active sidebar nav key.
+func (h *Handler) ShowProjectForID(w http.ResponseWriter, r *http.Request, projectID int64, activeNav string) {
+	actor, _ := auth.UserFromContext(r.Context())
+	h.renderDetailWithNav(w, r, actor, projectID, activeNav, "", "")
 }
 
 // ListProjects handles GET /projects.
@@ -176,10 +188,11 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, _ := strconv.ParseInt(r.FormValue("owner_id"), 10, 64)
 	input := UpdateInput{
-		Name:        strings.TrimSpace(r.FormValue("name")),
-		Description: strings.TrimSpace(r.FormValue("description")),
-		OwnerID:     ownerID,
-		Status:      strings.TrimSpace(r.FormValue("status")),
+		Name:                strings.TrimSpace(r.FormValue("name")),
+		Description:         strings.TrimSpace(r.FormValue("description")),
+		OwnerID:             ownerID,
+		Status:              strings.TrimSpace(r.FormValue("status")),
+		TestCasesVisibility: strings.TrimSpace(r.FormValue("test_cases_visibility")),
 	}
 	if input.Name == "" || input.OwnerID <= 0 {
 		h.renderDetail(w, r, actor, projectID, "", "Project name and owner are required.")
@@ -431,7 +444,85 @@ func (h *Handler) RemoveTestCase(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
 }
 
+// CreateTestCase handles POST /projects/{id}/test-cases/create, creating a test case
+// using the project's test_cases_visibility (public -> global library + project; private -> project-only).
+func (h *Handler) CreateTestCase(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	projectID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	proj, _, _, role, err := h.repo.GetDetail(r.Context(), projectID, actor)
+	if err != nil {
+		if errors.Is(err, ErrForbidden) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	if !CanManageProject(actor, role) || h.libraryRepo == nil {
+		http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.renderDetail(w, r, actor, projectID, "", "Invalid form submission.")
+		return
+	}
+
+	catID, _ := strconv.ParseInt(r.FormValue("category_id"), 10, 64)
+	steps := library.ParseSteps(r.FormValue("steps"))
+	title := strings.TrimSpace(r.FormValue("title"))
+	expected := strings.TrimSpace(r.FormValue("expected_result"))
+	if title == "" || catID <= 0 || len(steps) == 0 || expected == "" {
+		h.renderDetail(w, r, actor, projectID, "", "Title, category, steps, and expected result are required.")
+		return
+	}
+
+	var projPtr *int64
+	if proj.TestCasesVisibility == "private" {
+		projPtr = &projectID
+	}
+
+	created, err := h.libraryRepo.Create(r.Context(), library.CreateInput{
+		Code:            strings.TrimSpace(r.FormValue("code")),
+		ProjectID:       projPtr,
+		OriginProjectID: &projectID,
+		Title:           title,
+		Description:    strings.TrimSpace(r.FormValue("description")),
+		CategoryID:     catID,
+		Module:         strings.TrimSpace(r.FormValue("module")),
+		Priority:       strings.TrimSpace(r.FormValue("priority")),
+		Status:         strings.TrimSpace(r.FormValue("status")),
+		Preconditions:  strings.TrimSpace(r.FormValue("preconditions")),
+		TestInputs:     strings.TrimSpace(r.FormValue("test_inputs")),
+		Steps:          steps,
+		ExpectedResult: expected,
+	}, actor)
+	if err != nil {
+		h.renderDetail(w, r, actor, projectID, "", err.Error())
+		return
+	}
+
+	if projPtr == nil {
+		_, _ = h.repo.AddTestCases(r.Context(), projectID, []int64{created.ID}, actor)
+	}
+
+	notice := fmt.Sprintf("Created %s (%s) and added to project.", created.Code, proj.TestCasesVisibility)
+	if web.IsHTMX(r) {
+		w.Header().Set("HX-Trigger", "closeModals")
+		h.renderDetail(w, r, actor, projectID, notice, "")
+		return
+	}
+	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
+}
+
 func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *auth.SessionUser, projectID int64, notice, errMsg string) {
+	h.renderDetailWithNav(w, r, actor, projectID, "projects", notice, errMsg)
+}
+
+func (h *Handler) renderDetailWithNav(w http.ResponseWriter, r *http.Request, actor *auth.SessionUser, projectID int64, activeNav, notice, errMsg string) {
 	proj, members, logs, role, err := h.repo.GetDetail(r.Context(), projectID, actor)
 	if err != nil {
 		if errors.Is(err, ErrProjectNotFound) {
@@ -447,6 +538,18 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 	}
 
 	allUsers, _ := h.userRepo.ListActive(r.Context())
+	stats, insts, _ := h.repo.GetProjectDashboard(r.Context(), projectID)
+	var ovStats *overview.DashboardStats
+	if h.overviewRepo != nil {
+		var scopedActor auth.SessionUser
+		if actor != nil {
+			scopedActor = *actor
+		}
+		scopedActor.ActiveProjectID = projectID
+		if ds, ovErr := h.overviewRepo.LoadDashboard(r.Context(), &scopedActor); ovErr == nil {
+			ovStats = &ds
+		}
+	}
 	projCases, _ := h.repo.ListTestCases(r.Context(), projectID, actor)
 	assignedMap := make(map[int64]bool, len(projCases))
 	for _, tc := range projCases {
@@ -455,14 +558,17 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 	var libCases []library.TestCase
 	var categories []library.Category
 	if h.libraryRepo != nil {
-		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{Page: 1, PageSize: 100, SortBy: "name"})
+		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{Page: 1, PageSize: 100, SortBy: "name", ProjectID: projectID})
 		libCases = res.Items
 		categories, _ = h.libraryRepo.ListCategories(r.Context())
 	}
 
 	data := DetailPageData{
-		Shell:        web.ShellDataForUser(proj.Name+" | Verity QA", proj.Name, "projects", actor),
+		Shell:        web.ShellDataForUser(proj.Name+" | Verity QA", proj.Name, activeNav, actor),
 		Project:      proj,
+		Stats:        stats,
+		Overview:     ovStats,
+		Instances:    insts,
 		Members:      members,
 		TestCases:    projCases,
 		AssignedMap:  assignedMap,

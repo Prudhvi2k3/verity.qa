@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"verity-qa/internal/auth"
+	"verity-qa/internal/library"
 	"verity-qa/internal/projects"
 	"verity-qa/internal/users"
 	"verity-qa/internal/web"
@@ -55,6 +56,11 @@ type CaseRunPageData struct {
 	ExecStatues []string
 	UserRole    string
 	CanExecute  bool
+	CanEditSpec bool
+	Categories  []CategoryOption
+	Priorities  []string
+	Statuses    []string
+	StepsText   string
 	PrevCase    *InstanceCase
 	NextCase    *InstanceCase
 	CaseIndex   int
@@ -68,16 +74,18 @@ type Handler struct {
 	repo        Repository
 	projectRepo projects.Repository
 	userRepo    users.Repository
+	libraryRepo library.Repository
 	storage     *LocalEvidenceStorage
 	renderer    *web.Renderer
 }
 
 // NewHandler creates an executions Handler.
-func NewHandler(repo Repository, projectRepo projects.Repository, userRepo users.Repository, storage *LocalEvidenceStorage, renderer *web.Renderer) *Handler {
+func NewHandler(repo Repository, projectRepo projects.Repository, userRepo users.Repository, libraryRepo library.Repository, storage *LocalEvidenceStorage, renderer *web.Renderer) *Handler {
 	return &Handler{
 		repo:        repo,
 		projectRepo: projectRepo,
 		userRepo:    userRepo,
+		libraryRepo: libraryRepo,
 		storage:     storage,
 		renderer:    renderer,
 	}
@@ -399,8 +407,8 @@ func (h *Handler) RecordExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Enforce 10 MB body limit + small form overhead.
-	r.Body = http.MaxBytesReader(w, r.Body, MaxEvidenceBytes+1024*512)
+	// Enforce 50 MB per file (up to 3x total request body for multi-file uploads).
+	r.Body = http.MaxBytesReader(w, r.Body, MaxEvidenceBytes*3+1024*512)
 	contentType := r.Header.Get("Content-Type")
 	if strings.HasPrefix(contentType, "multipart/form-data") {
 		if err := r.ParseMultipartForm(MaxEvidenceBytes); err != nil {
@@ -423,33 +431,51 @@ func (h *Handler) RecordExecution(w http.ResponseWriter, r *http.Request) {
 		h.renderCaseRun(w, r, actor, id, caseItemID, "", "Please select a valid execution status.")
 		return
 	}
+	if input.ActualResult == "" || input.Notes == "" {
+		h.renderCaseRun(w, r, actor, id, caseItemID, "", "Actual result and execution notes are required.")
+		return
+	}
 
-	var evInput *NewEvidenceInput
-	if strings.HasPrefix(contentType, "multipart/form-data") && h.storage != nil {
-		file, header, err := r.FormFile("evidence")
-		if err == nil {
-			defer file.Close()
+	var evInputs []NewEvidenceInput
+	if strings.HasPrefix(contentType, "multipart/form-data") && h.storage != nil && r.MultipartForm != nil {
+		for _, header := range r.MultipartForm.File["evidence"] {
+			file, openErr := header.Open()
+			if openErr != nil {
+				for _, saved := range evInputs {
+					h.storage.Delete(saved.StorageKey)
+				}
+				h.renderCaseRun(w, r, actor, id, caseItemID, "", "Unable to read uploaded evidence file.")
+				return
+			}
 			storageKey, safeName, mimeType, sizeBytes, saveErr := h.storage.Save(header.Filename, file)
+			_ = file.Close()
 			if saveErr != nil {
+				for _, saved := range evInputs {
+					h.storage.Delete(saved.StorageKey)
+				}
 				h.renderCaseRun(w, r, actor, id, caseItemID, "", saveErr.Error())
 				return
 			}
-			evInput = &NewEvidenceInput{
+			evInputs = append(evInputs, NewEvidenceInput{
 				FileName:      safeName,
 				ContentType:   mimeType,
 				FileSizeBytes: sizeBytes,
 				StorageKey:    storageKey,
-			}
-		} else if !errors.Is(err, http.ErrMissingFile) {
-			h.renderCaseRun(w, r, actor, id, caseItemID, "", "Unable to read uploaded evidence file.")
-			return
+			})
 		}
 	}
 
-	rec, err := h.repo.RecordExecution(r.Context(), id, caseItemID, input, evInput, actor)
+	var firstEv *NewEvidenceInput
+	if len(evInputs) > 0 {
+		firstEv = &evInputs[0]
+	}
+
+	rec, err := h.repo.RecordExecution(r.Context(), id, caseItemID, input, firstEv, actor)
 	if err != nil {
-		if evInput != nil && h.storage != nil {
-			h.storage.Delete(evInput.StorageKey)
+		if h.storage != nil {
+			for _, saved := range evInputs {
+				h.storage.Delete(saved.StorageKey)
+			}
 		}
 		if errors.Is(err, ErrForbidden) {
 			http.Error(w, err.Error(), http.StatusForbidden)
@@ -459,8 +485,83 @@ func (h *Handler) RecordExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for i := 1; i < len(evInputs); i++ {
+		if addErr := h.repo.AddExecutionEvidence(r.Context(), id, caseItemID, rec.ID, evInputs[i], actor); addErr != nil {
+			if h.storage != nil {
+				h.storage.Delete(evInputs[i].StorageKey)
+			}
+		}
+	}
+
 	if web.IsHTMX(r) {
 		h.renderCaseRun(w, r, actor, id, caseItemID, "Recorded execution #"+strconv.FormatInt(rec.ID, 10)+" ("+rec.Status+").", "")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/executions/%d/cases/%d", id, caseItemID), http.StatusSeeOther)
+}
+
+// EditCaseSpec handles POST /executions/{id}/cases/{caseItemID}/edit for Not-run test cases.
+// It creates a new global library version and automatically updates all Not-run cases in active instances.
+func (h *Handler) EditCaseSpec(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	caseItemID, caseErr := strconv.ParseInt(chi.URLParam(r, "caseItemID"), 10, 64)
+	if err != nil || caseErr != nil || id <= 0 || caseItemID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if h.libraryRepo == nil || !library.CanManageLibrary(actor) {
+		http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
+		return
+	}
+
+	_, caseItem, _, _, err := h.repo.GetCaseDetail(r.Context(), id, caseItemID, actor)
+	if err != nil {
+		h.handleDetailErr(w, r, actor, id, err)
+		return
+	}
+	if caseItem.LatestStatus != "Not run" || caseItem.ExecutionCount > 0 {
+		h.renderCaseRun(w, r, actor, id, caseItemID, "", "Only Not run test cases with no execution history can be edited from an instance.")
+		return
+	}
+
+	if err := r.ParseForm(); err != nil {
+		h.renderCaseRun(w, r, actor, id, caseItemID, "", "Invalid form submission.")
+		return
+	}
+
+	catID, _ := strconv.ParseInt(r.FormValue("category_id"), 10, 64)
+	steps := library.ParseSteps(r.FormValue("steps"))
+	input := library.UpdateInput{
+		Code:           caseItem.TestCaseCode,
+		Title:          strings.TrimSpace(r.FormValue("title")),
+		Description:    strings.TrimSpace(r.FormValue("description")),
+		CategoryID:     catID,
+		Module:         strings.TrimSpace(r.FormValue("module")),
+		Priority:       strings.TrimSpace(r.FormValue("priority")),
+		Status:         strings.TrimSpace(r.FormValue("status")),
+		Preconditions:  strings.TrimSpace(r.FormValue("preconditions")),
+		TestInputs:     strings.TrimSpace(r.FormValue("test_inputs")),
+		Steps:          steps,
+		ExpectedResult: strings.TrimSpace(r.FormValue("expected_result")),
+	}
+	if input.Status == "" {
+		input.Status = "Approved"
+	}
+	if input.Title == "" || input.CategoryID <= 0 || len(input.Steps) == 0 || input.ExpectedResult == "" {
+		h.renderCaseRun(w, r, actor, id, caseItemID, "", "Title, category, steps, and expected result are required.")
+		return
+	}
+
+	updated, err := h.libraryRepo.Update(r.Context(), caseItem.TestCaseID, input, actor)
+	if err != nil {
+		h.renderCaseRun(w, r, actor, id, caseItemID, "", err.Error())
+		return
+	}
+
+	if web.IsHTMX(r) {
+		w.Header().Set("HX-Trigger", "closeModals")
+		h.renderCaseRun(w, r, actor, id, caseItemID, "Updated global test case to v"+strconv.Itoa(updated.CurrentVersionNumber)+" and synced active Not-run instances.", "")
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/executions/%d/cases/%d", id, caseItemID), http.StatusSeeOther)
@@ -503,8 +604,12 @@ func (h *Handler) DownloadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	disp := "attachment"
+	if r.URL.Query().Get("inline") == "1" {
+		disp = "inline"
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", ev.FileName))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disp, ev.FileName))
 	if ev.ContentType != "" {
 		w.Header().Set("Content-Type", ev.ContentType)
 	}
@@ -601,6 +706,9 @@ func (h *Handler) renderCaseRun(w http.ResponseWriter, r *http.Request, actor *a
 		}
 	}
 
+	cats, _ := h.repo.ListCategories(r.Context())
+	canEditSpec := h.libraryRepo != nil && library.CanManageLibrary(actor) && caseItem.LatestStatus == "Not run" && caseItem.ExecutionCount == 0
+
 	data := CaseRunPageData{
 		Shell:       web.ShellDataForUser(caseItem.TestCaseCode+" · "+inst.Name, caseItem.TestCaseCode, "executions", actor),
 		Instance:    inst,
@@ -609,6 +717,11 @@ func (h *Handler) renderCaseRun(w http.ResponseWriter, r *http.Request, actor *a
 		ExecStatues: ValidExecutionStatus,
 		UserRole:    role,
 		CanExecute:  CanExecuteCase(actor, role, caseItem.AssigneeID),
+		CanEditSpec: canEditSpec,
+		Categories:  cats,
+		Priorities:  library.ValidPriorities,
+		Statuses:    library.ValidStatuses,
+		StepsText:   strings.Join(caseItem.Steps, "\n"),
 		PrevCase:    prevCase,
 		NextCase:    nextCase,
 		CaseIndex:   caseIndex,
@@ -656,6 +769,11 @@ func (h *Handler) renderListError(w http.ResponseWriter, r *http.Request, actor 
 
 func parseListFilter(r *http.Request) ListFilter {
 	projID, _ := strconv.ParseInt(r.URL.Query().Get("project"), 10, 64)
+	if !r.URL.Query().Has("project") {
+		if actor, ok := auth.UserFromContext(r.Context()); ok && actor.ActiveProjectID > 0 {
+			projID = actor.ActiveProjectID
+		}
+	}
 	ownerID, _ := strconv.ParseInt(r.URL.Query().Get("owner"), 10, 64)
 	return ListFilter{
 		Query:       strings.TrimSpace(r.URL.Query().Get("q")),

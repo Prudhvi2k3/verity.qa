@@ -72,49 +72,53 @@
 {{end}}
 
 <!-- Instance Dashboard -->
-<div class="v-grid-health mb-3" style="margin-top:0;">
-  <section class="v-panel p-3">
-    <div class="d-flex align-items-center justify-content-between mb-2">
-      <div>
-        <h2 class="v-panel-title">Execution progress</h2>
-        <p class="v-panel-subtitle">{{.Dashboard.TotalCases}} applicable · {{.Dashboard.NotApplicable}} not applicable · Owner: {{.Instance.OwnerName}}{{if .Instance.TargetDate}} · Target: {{.Instance.TargetDate.Format "Jan 2, 2006"}}{{end}}</p>
-      </div>
-      <span class="fw-semibold" style="font-size:22px;letter-spacing:-0.03em;">{{.Dashboard.CompletionPct}}%</span>
-    </div>
-    <div class="v-progress-track mb-3"><div class="v-progress-fill" style="width:{{.Dashboard.CompletionPct}}%;"></div></div>
-    <div class="row g-2 text-center">
-      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold" style="font-size:15px;">{{.Dashboard.TotalCases}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Applicable</p></div></div>
-      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-pass" style="font-size:15px;">{{.Dashboard.Passed}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Passed</p></div></div>
-      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-fail" style="font-size:15px;">{{.Dashboard.Failed}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Failed</p></div></div>
-      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-blocked" style="font-size:15px;">{{.Dashboard.Blocked}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Blocked</p></div></div>
-      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-progress" style="font-size:15px;">{{.Dashboard.InProgress}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">In progress</p></div></div>
-      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold" style="font-size:15px;">{{.Dashboard.NotRun}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Not run</p></div></div>
-      <div class="col-4 col-sm-2"><div class="rounded border p-2"><p class="mb-0 fw-semibold" style="font-size:15px;">{{.Dashboard.NotApplicable}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Not applicable</p></div></div>
-    </div>
-  </section>
-
-  <section class="v-panel p-3">
-    <h2 class="v-panel-title mb-2">Priority &amp; QA workloads</h2>
-    <div class="d-flex flex-wrap gap-2 mb-3">
-      {{range .Dashboard.ByPriority}}
-      <span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}: {{.Count}}</span>
-      {{end}}
-    </div>
-    <p class="mb-1 text-uppercase" style="font-size:10px;color:var(--muted-foreground);font-weight:600;">Assigned QA engineers</p>
-    <div class="v-divide-y">
-      {{range .Dashboard.Workloads}}
-      <div class="d-flex align-items-center justify-content-between py-2" style="font-size:11px;">
-        <div class="d-flex align-items-center gap-2">
-          <span class="v-avatar {{avatarClass .Tone}}" style="width:22px;height:22px;font-size:9px;">{{.Initials}}</span>
-          <span class="fw-medium">{{.FullName}}</span>
+<div class="row g-3 mb-3">
+  <div class="col-12 col-xl-8">
+    <section class="v-panel p-3 h-100">
+      <div class="d-flex align-items-center justify-content-between mb-2">
+        <div class="min-w-0">
+          <h2 class="v-panel-title">Execution progress</h2>
+          <p class="v-panel-subtitle text-truncate">{{.Dashboard.TotalCases}} applicable · {{.Dashboard.NotApplicable}} not applicable · Owner: {{.Instance.OwnerName}}{{if .Instance.TargetDate}} · Target: {{.Instance.TargetDate.Format "Jan 2, 2006"}}{{end}}</p>
         </div>
-        <span style="color:var(--muted-foreground);">{{.Completed}}/{{.Assigned}} done ({{.Passed}}P · {{.Failed}}F)</span>
+        <span class="fw-semibold ms-2" style="font-size:22px;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;">{{.Dashboard.CompletionPct}}%</span>
       </div>
-      {{else}}
-      <p class="mb-0 py-2" style="font-size:11px;color:var(--muted-foreground);">No test cases assigned to engineers yet.</p>
-      {{end}}
-    </div>
-  </section>
+      <div class="v-progress-track mb-3"><div class="v-progress-fill" style="width:{{.Dashboard.CompletionPct}}%;"></div></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px;text-align:center;">
+        <div class="rounded border p-2"><p class="mb-0 fw-semibold" style="font-size:15px;font-variant-numeric:tabular-nums;">{{.Dashboard.TotalCases}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Applicable</p></div>
+        <div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-pass" style="font-size:15px;font-variant-numeric:tabular-nums;">{{.Dashboard.Passed}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Passed</p></div>
+        <div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-fail" style="font-size:15px;font-variant-numeric:tabular-nums;">{{.Dashboard.Failed}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Failed</p></div>
+        <div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-blocked" style="font-size:15px;font-variant-numeric:tabular-nums;">{{.Dashboard.Blocked}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Blocked</p></div>
+        <div class="rounded border p-2"><p class="mb-0 fw-semibold v-tone-progress" style="font-size:15px;font-variant-numeric:tabular-nums;">{{.Dashboard.InProgress}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">In progress</p></div>
+        <div class="rounded border p-2"><p class="mb-0 fw-semibold" style="font-size:15px;font-variant-numeric:tabular-nums;">{{.Dashboard.NotRun}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Not run</p></div>
+        <div class="rounded border p-2"><p class="mb-0 fw-semibold" style="font-size:15px;font-variant-numeric:tabular-nums;">{{.Dashboard.NotApplicable}}</p><p class="mb-0" style="font-size:10px;color:var(--muted-foreground);">Not applicable</p></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="col-12 col-xl-4">
+    <section class="v-panel p-3 h-100">
+      <h2 class="v-panel-title mb-2">Priority &amp; QA workloads</h2>
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        {{range .Dashboard.ByPriority}}
+        <span class="v-sev-badge {{severityClass .Priority}}">{{.Priority}}: {{.Count}}</span>
+        {{end}}
+      </div>
+      <p class="mb-1 text-uppercase" style="font-size:10px;color:var(--muted-foreground);font-weight:600;">Assigned QA engineers</p>
+      <div class="v-divide-y">
+        {{range .Dashboard.Workloads}}
+        <div class="d-flex align-items-center justify-content-between py-2" style="font-size:11px;">
+          <div class="d-flex align-items-center gap-2 min-w-0">
+            <span class="v-avatar {{avatarClass .Tone}}" style="width:22px;height:22px;font-size:9px;">{{.Initials}}</span>
+            <span class="fw-medium text-truncate">{{.FullName}}</span>
+          </div>
+          <span class="flex-shrink-0 ms-2" style="color:var(--muted-foreground);">{{.Completed}}/{{.Assigned}} done ({{.Passed}}P · {{.Failed}}F)</span>
+        </div>
+        {{else}}
+        <p class="mb-0 py-2" style="font-size:11px;color:var(--muted-foreground);">No test cases assigned to engineers yet.</p>
+        {{end}}
+      </div>
+    </section>
+  </div>
 </div>
 
 <!-- Assigned Test Cases Table -->

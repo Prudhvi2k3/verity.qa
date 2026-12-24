@@ -118,7 +118,7 @@ func (h *Handler) CreateRequirement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, _ := h.buildListData(r, actor, Filter{}, "Created "+created.Code+" · "+created.Title+".", "")
+	data, _ := h.buildListData(r, actor, Filter{ProjectID: input.ProjectID}, "Created "+created.Code+" · "+created.Title+".", "")
 	if web.IsHTMX(r) {
 		w.Header().Set("HX-Trigger", "closeModals")
 		h.renderer.RenderBlock(w, http.StatusOK, "traceability.html", "traceability_content", data)
@@ -243,6 +243,33 @@ func (h *Handler) UnlinkCase(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/traceability/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
+// AutoLink handles POST /traceability/auto-link.
+func (h *Handler) AutoLink(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	if err := r.ParseForm(); err != nil {
+		h.renderListError(w, r, actor, http.StatusBadRequest, "Invalid form submission.")
+		return
+	}
+	projectID, _ := strconv.ParseInt(r.FormValue("project_id"), 10, 64)
+	linked, err := h.repo.AutoLink(r.Context(), projectID, actor)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrForbidden) {
+			status = http.StatusForbidden
+		}
+		h.renderListError(w, r, actor, status, err.Error())
+		return
+	}
+
+	notice := fmt.Sprintf("Auto-linked %d new requirement-test case relationship(s).", linked)
+	data, _ := h.buildListData(r, actor, Filter{ProjectID: projectID}, notice, "")
+	if web.IsHTMX(r) {
+		h.renderer.RenderBlock(w, http.StatusOK, "traceability.html", "traceability_content", data)
+		return
+	}
+	http.Redirect(w, r, "/traceability", http.StatusSeeOther)
+}
+
 func (h *Handler) buildListData(r *http.Request, actor *auth.SessionUser, filter Filter, notice, errMsg string) (ListPageData, error) {
 	list, sum, err := h.repo.List(r.Context(), actor, filter)
 	if err != nil {
@@ -251,7 +278,7 @@ func (h *Handler) buildListData(r *http.Request, actor *auth.SessionUser, filter
 	projs, _ := h.projectRepo.List(r.Context(), actor, "", "", "name")
 	var tcs []library.TestCase
 	if h.libraryRepo != nil {
-		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{Page: 1, PageSize: 50, SortBy: "name"})
+		res, _ := h.libraryRepo.List(r.Context(), library.ListFilter{Page: 1, PageSize: 100, SortBy: "name", ProjectID: filter.ProjectID})
 		tcs = res.Items
 	}
 	canCreate := actor != nil && (actor.Role == "admin" || actor.Role == "qa_lead")
@@ -312,9 +339,15 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 }
 
 func (h *Handler) renderListOrTable(w http.ResponseWriter, r *http.Request, status int, data ListPageData) {
-	if web.IsHTMX(r) && r.Header.Get("HX-Target") == "traceability-table" {
-		h.renderer.RenderBlock(w, status, "traceability.html", "traceability_table", data)
-		return
+	if web.IsHTMX(r) {
+		switch r.Header.Get("HX-Target") {
+		case "traceability-table":
+			h.renderer.RenderBlock(w, status, "traceability.html", "traceability_table", data)
+			return
+		case "traceability-content":
+			h.renderer.RenderBlock(w, status, "traceability.html", "traceability_content", data)
+			return
+		}
 	}
 	h.renderer.RenderStatus(w, r, status, "traceability.html", data)
 }
@@ -331,6 +364,11 @@ func (h *Handler) renderListError(w http.ResponseWriter, r *http.Request, actor 
 
 func parseFilter(r *http.Request) Filter {
 	projID, _ := strconv.ParseInt(r.URL.Query().Get("project"), 10, 64)
+	if !r.URL.Query().Has("project") {
+		if actor, ok := auth.UserFromContext(r.Context()); ok && actor.ActiveProjectID > 0 {
+			projID = actor.ActiveProjectID
+		}
+	}
 	return Filter{
 		Query:     strings.TrimSpace(r.URL.Query().Get("q")),
 		ProjectID: projID,

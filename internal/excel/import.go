@@ -15,7 +15,18 @@ import (
 	"verity-qa/internal/auth"
 )
 
-var ErrValidationFailed = errors.New("workbook validation failed")
+var (
+	ErrValidationFailed         = errors.New("workbook validation failed")
+	ErrModifiedTestCasesConfirm = errors.New("modified existing test cases require version confirmation")
+)
+
+// ModifiedTestCase describes an existing test case whose Excel row differs from the stored version.
+type ModifiedTestCase struct {
+	Code           string
+	Title          string
+	CurrentVersion int
+	ChangedFields  []string
+}
 
 // ValidationError describes a structural or row-level problem in an uploaded workbook.
 type ValidationError struct {
@@ -64,7 +75,9 @@ type ParsedWorkbook struct {
 // ImportSummary reports the outcome of a transactional workbook import.
 type ImportSummary struct {
 	TestCasesCreated    int
+	TestCasesUpdated    int
 	TestCasesSkipped    int
+	ModifiedCases       []ModifiedTestCase
 	InstancesCreated    int
 	ExecutionsCreated   int
 	EvidenceCreated     int
@@ -202,11 +215,14 @@ func ValidateWorkbook(f *excelize.File) (ParsedWorkbook, []ValidationError) {
 				pri = "Medium"
 			}
 
+			scenType := normalizeScenarioType(safeIdx(row, 4))
+
 			parsed.TestCases = append(parsed.TestCases, ExportTestCase{
 				Code:           code,
 				TestID:         testID,
 				Category:       cat,
 				Module:         moduleByTestID[testID],
+				ScenarioType:   scenType,
 				Title:          title,
 				Description:    strings.TrimSpace(safeIdx(row, 5)),
 				Preconditions:  strings.TrimSpace(safeIdx(row, 6)),
@@ -369,6 +385,12 @@ func ValidateWorkbook(f *excelize.File) (ParsedWorkbook, []ValidationError) {
 // ImportWorkbook validates and imports test cases, testing instances, executions,
 // evidence metadata, requirements, and defects into PostgreSQL inside a single transaction.
 func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, projectID int64, actor *auth.SessionUser) (ImportSummary, []ValidationError, error) {
+	return ImportWorkbookWithOptions(ctx, pool, f, projectID, actor, false)
+}
+
+// ImportWorkbookWithOptions behaves like ImportWorkbook, optionally creating new immutable
+// test case versions when existing test case rows differ from the stored library version.
+func ImportWorkbookWithOptions(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, projectID int64, actor *auth.SessionUser, updateExisting bool) (ImportSummary, []ValidationError, error) {
 	parsed, errs := ValidateWorkbook(f)
 	if len(errs) > 0 {
 		return ImportSummary{}, errs, ErrValidationFailed
@@ -383,20 +405,106 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 	summary := ImportSummary{SampleRowsIgnored: parsed.SampleRowsFound}
 	tcIDByCode := make(map[string]int64)
 	tcVerByCode := make(map[string]int64)
+	var modifiedCases []ModifiedTestCase
 
-	// 1. Import Test Cases (skip duplicates by code).
+	var projVisibility string
+	_ = tx.QueryRow(ctx, `SELECT test_cases_visibility FROM projects WHERE id = $1`, projectID).Scan(&projVisibility)
+	var importProjID *int64
+	if projVisibility == "private" {
+		importProjID = &projectID
+	}
+
+	// 1. Import Test Cases (detect changes on existing codes and version if confirmed).
 	for _, tc := range parsed.TestCases {
 		var existingID, existingVerID int64
+		var curVerNum int
+		var exCat, exMod, exPri, exScen, exTitle, exDesc, exPre, exIn, exExp string
+		var exStepsRaw []byte
 		err := tx.QueryRow(ctx, `
-			SELECT tc.id, v.id
+			SELECT tc.id, v.id, tc.current_version_number,
+			       cat.name, tc.module, tc.priority, COALESCE(NULLIF(v.scenario_type, ''), tc.scenario_type, 'Positive'),
+			       v.title, v.description, v.preconditions, v.test_inputs, v.steps, v.expected_result
 			FROM test_cases tc
+			JOIN test_categories cat ON cat.id = tc.category_id
 			JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
 			WHERE tc.code = $1
-		`, tc.Code).Scan(&existingID, &existingVerID)
+		`, tc.Code).Scan(&existingID, &existingVerID, &curVerNum,
+			&exCat, &exMod, &exPri, &exScen, &exTitle, &exDesc, &exPre, &exIn, &exStepsRaw, &exExp)
 		if err == nil {
+			var exStepsSlice []string
+			_ = json.Unmarshal(exStepsRaw, &exStepsSlice)
+			changed := diffTestCaseFields(tc, exCat, exMod, exPri, exScen, exTitle, exDesc, exPre, exIn, strings.Join(exStepsSlice, "\n"), exExp)
+			if len(changed) == 0 {
+				tcIDByCode[tc.Code] = existingID
+				tcVerByCode[tc.Code] = existingVerID
+				summary.TestCasesSkipped++
+				continue
+			}
+			if !updateExisting {
+				modifiedCases = append(modifiedCases, ModifiedTestCase{
+					Code:           tc.Code,
+					Title:          tc.Title,
+					CurrentVersion: curVerNum,
+					ChangedFields:  changed,
+				})
+				continue
+			}
+
+			var catID int64
+			if err := tx.QueryRow(ctx,
+				`INSERT INTO test_categories (name, description) VALUES ($1, '')
+				 ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+				 RETURNING id`,
+				tc.Category,
+			).Scan(&catID); err != nil {
+				return ImportSummary{}, nil, err
+			}
+
+			nextVer := curVerNum + 1
+			stepsSlice := splitLines(tc.Steps)
+			stepsJSON, _ := json.Marshal(stepsSlice)
+			scen := normalizeScenarioType(tc.ScenarioType)
+
+			var newVerID int64
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO test_case_versions (test_case_id, version_number, scenario_type, title, description, preconditions, test_inputs, steps, expected_result, created_by)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+				RETURNING id
+			`, existingID, nextVer, scen, tc.Title, tc.Description, tc.Preconditions, tc.Inputs, stepsJSON, tc.ExpectedResult, actor.ID).Scan(&newVerID); err != nil {
+				return ImportSummary{}, nil, err
+			}
+
+			if _, err := tx.Exec(ctx, `
+				UPDATE test_cases
+				SET category_id = $1, module = $2, scenario_type = $3, priority = $4,
+				    current_version_number = $5, updated_by = $6, updated_at = NOW()
+				WHERE id = $7
+			`, catID, tc.Module, scen, tc.Priority, nextVer, actor.ID, existingID); err != nil {
+				return ImportSummary{}, nil, err
+			}
+
+			// Sync active Not-run instance assignments to the new version.
+			if _, err := tx.Exec(ctx, `
+				UPDATE test_instance_cases tic
+				SET test_case_version_id = $1
+				FROM testing_instances ti
+				WHERE tic.testing_instance_id = ti.id
+				  AND tic.test_case_id = $2
+				  AND ti.status <> 'Completed'
+				  AND NOT EXISTS (SELECT 1 FROM test_executions te WHERE te.test_instance_case_id = tic.id)
+			`, newVerID, existingID); err != nil {
+				return ImportSummary{}, nil, err
+			}
+
+			_, _ = tx.Exec(ctx,
+				`INSERT INTO audit_logs (actor_id, entity_type, entity_id, action, summary)
+				 VALUES ($1, 'test_case', $2, 'revised', $3)`,
+				actor.ID, existingID, fmt.Sprintf("Re-imported %s as v%d (%s)", tc.Code, nextVer, strings.Join(changed, ", ")),
+			)
+
 			tcIDByCode[tc.Code] = existingID
-			tcVerByCode[tc.Code] = existingVerID
-			summary.TestCasesSkipped++
+			tcVerByCode[tc.Code] = newVerID
+			summary.TestCasesUpdated++
 			continue
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -413,29 +521,39 @@ func ImportWorkbook(ctx context.Context, pool *pgxpool.Pool, f *excelize.File, p
 			return ImportSummary{}, nil, err
 		}
 
+		scen := normalizeScenarioType(tc.ScenarioType)
 		var tcID int64
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO test_cases (code, category_id, module, priority, status, current_version_number, created_by, updated_by)
-			VALUES ($1, $2, $3, $4, 'Approved', 1, $5, $5)
+			INSERT INTO test_cases (code, project_id, origin_project_id, category_id, module, scenario_type, priority, status, current_version_number, created_by, updated_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'Approved', 1, $8, $8)
 			RETURNING id
-		`, tc.Code, catID, tc.Module, tc.Priority, actor.ID).Scan(&tcID); err != nil {
+		`, tc.Code, importProjID, projectID, catID, tc.Module, scen, tc.Priority, actor.ID).Scan(&tcID); err != nil {
 			return ImportSummary{}, nil, err
 		}
+		_, _ = tx.Exec(ctx,
+			`INSERT INTO project_test_cases (project_id, test_case_id, added_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+			projectID, tcID, actor.ID,
+		)
 
 		stepsSlice := splitLines(tc.Steps)
 		stepsJSON, _ := json.Marshal(stepsSlice)
 		var verID int64
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO test_case_versions (test_case_id, version_number, title, description, preconditions, test_inputs, steps, expected_result, created_by)
-			VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8)
+			INSERT INTO test_case_versions (test_case_id, version_number, scenario_type, title, description, preconditions, test_inputs, steps, expected_result, created_by)
+			VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9)
 			RETURNING id
-		`, tcID, tc.Title, tc.Description, tc.Preconditions, tc.Inputs, stepsJSON, tc.ExpectedResult, actor.ID).Scan(&verID); err != nil {
+		`, tcID, scen, tc.Title, tc.Description, tc.Preconditions, tc.Inputs, stepsJSON, tc.ExpectedResult, actor.ID).Scan(&verID); err != nil {
 			return ImportSummary{}, nil, err
 		}
 
 		tcIDByCode[tc.Code] = tcID
 		tcVerByCode[tc.Code] = verID
 		summary.TestCasesCreated++
+	}
+
+	if len(modifiedCases) > 0 && !updateExisting {
+		summary.ModifiedCases = modifiedCases
+		return summary, nil, ErrModifiedTestCasesConfirm
 	}
 
 	// 2. Import Testing Instances & Execution History from Sheet 06.
@@ -653,4 +771,51 @@ func splitLines(raw string) []string {
 		}
 	}
 	return out
+}
+
+func normalizeScenarioType(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "Positive"
+	}
+	return s
+}
+
+func normVal(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
+func diffTestCaseFields(tc ExportTestCase, exCat, exMod, exPri, exScen, exTitle, exDesc, exPre, exIn, exSteps, exExp string) []string {
+	var changed []string
+	if normVal(tc.Title) != normVal(exTitle) {
+		changed = append(changed, "Title")
+	}
+	if normVal(tc.Description) != normVal(exDesc) {
+		changed = append(changed, "Description")
+	}
+	if normVal(tc.Category) != normVal(exCat) {
+		changed = append(changed, "Category")
+	}
+	if normVal(tc.Module) != normVal(exMod) {
+		changed = append(changed, "Module")
+	}
+	if normVal(normalizeScenarioType(tc.ScenarioType)) != normVal(normalizeScenarioType(exScen)) {
+		changed = append(changed, "Scenario Type")
+	}
+	if normVal(tc.Priority) != normVal(exPri) {
+		changed = append(changed, "Priority")
+	}
+	if normVal(tc.Preconditions) != normVal(exPre) {
+		changed = append(changed, "Preconditions")
+	}
+	if normVal(tc.Inputs) != normVal(exIn) {
+		changed = append(changed, "Inputs")
+	}
+	if strings.Join(splitLines(tc.Steps), "\n") != strings.Join(splitLines(exSteps), "\n") {
+		changed = append(changed, "Steps")
+	}
+	if normVal(tc.ExpectedResult) != normVal(exExp) {
+		changed = append(changed, "Expected Result")
+	}
+	return changed
 }

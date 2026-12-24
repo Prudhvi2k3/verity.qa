@@ -1071,3 +1071,39 @@ a {
   box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
   transition: top 220ms ease, left 220ms ease;
 }
+
+/* Web Interface Guidelines & Accessibility Polish */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.modal-dialog-scrollable .modal-content > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.modal-body {
+  overscroll-behavior: contain;
+  overflow-y: auto;
+}
+
+.v-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

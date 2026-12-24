@@ -30,6 +30,13 @@ var (
 	ValidStatuses   = []string{"Open", "In progress", "Resolved", "Ready to retest", "Closed", "Reopened"}
 )
 
+// LinkedTestCase represents a test case linked to a defect.
+type LinkedTestCase struct {
+	ID    int64
+	Code  string
+	Title string
+}
+
 // Defect represents a tracked bug linked to a project and optionally a test case/execution.
 type Defect struct {
 	ID                int64
@@ -41,6 +48,7 @@ type Defect struct {
 	TestCaseID        *int64
 	TestCaseCode      string
 	TestCaseTitle     string
+	LinkedCases       []LinkedTestCase
 	Title             string
 	Description       string
 	ExpectedBehavior  string
@@ -91,6 +99,7 @@ type CreateInput struct {
 	ProjectID         int64
 	TestExecutionID   *int64
 	TestCaseID        *int64
+	TestCaseIDs       []int64
 	Title             string
 	Description       string
 	ExpectedBehavior  string
@@ -338,7 +347,29 @@ func (s *Store) GetDetail(ctx context.Context, id int64, actor *auth.SessionUser
 		}
 		logs = append(logs, entry)
 	}
-	return d, evs, logs, role, aRows.Err()
+	if err := aRows.Err(); err != nil {
+		return Defect{}, nil, nil, "", err
+	}
+
+	const tcSQL = `
+		SELECT tc.id, tc.code, v.title
+		FROM defect_test_cases dtc
+		JOIN test_cases tc ON tc.id = dtc.test_case_id
+		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+		WHERE dtc.defect_id = $1
+		ORDER BY tc.code ASC
+	`
+	if tcRows, tcErr := s.pool.Query(ctx, tcSQL, id); tcErr == nil {
+		defer tcRows.Close()
+		for tcRows.Next() {
+			var ltc LinkedTestCase
+			if scanErr := tcRows.Scan(&ltc.ID, &ltc.Code, &ltc.Title); scanErr == nil {
+				d.LinkedCases = append(d.LinkedCases, ltc)
+			}
+		}
+	}
+
+	return d, evs, logs, role, nil
 }
 
 // Create inserts a new defect (with BUG-XXXX code), optional evidence, and an audit log in one transaction.
@@ -395,6 +426,27 @@ func (s *Store) Create(ctx context.Context, in CreateInput, ev *executions.NewEv
 	).Scan(&defectID)
 	if err != nil {
 		return Defect{}, fmt.Errorf("inserting defect: %w", err)
+	}
+
+	seenTC := make(map[int64]bool)
+	var allTCIDs []int64
+	if in.TestCaseID != nil && *in.TestCaseID > 0 {
+		seenTC[*in.TestCaseID] = true
+		allTCIDs = append(allTCIDs, *in.TestCaseID)
+	}
+	for _, tcID := range in.TestCaseIDs {
+		if tcID > 0 && !seenTC[tcID] {
+			seenTC[tcID] = true
+			allTCIDs = append(allTCIDs, tcID)
+		}
+	}
+	for _, tcID := range allTCIDs {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO defect_test_cases (defect_id, test_case_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+			defectID, tcID,
+		); err != nil {
+			return Defect{}, fmt.Errorf("linking defect test case %d: %w", tcID, err)
+		}
 	}
 
 	if ev != nil {

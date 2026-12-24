@@ -1,24 +1,51 @@
 {{define "sidebar"}}
 <aside id="app-sidebar" class="v-sidebar">
   <div class="v-sidebar-brand">
-    <a href="/" aria-label="Verity QA home" class="v-brand-link" hx-get="/" hx-target="#main-content" hx-push-url="true">
+    <a href="/" aria-label="Verity QA home" class="v-brand-link v-hide-collapsed" hx-get="/" hx-target="#main-content" hx-push-url="true">
       <span class="v-brand-mark">{{template "icon" "shield-check"}}</span>
       <span class="v-brand-text v-hide-collapsed v-hide-mobile">verity<span>.qa</span></span>
     </a>
     <button id="sidebar-collapse-btn" type="button" aria-label="Collapse sidebar" class="v-icon-btn v-hide-collapsed v-hide-mobile">
       {{template "icon" "panel-left-close"}}
     </button>
+    <button id="sidebar-expand-btn" type="button" aria-label="Expand sidebar" title="Expand sidebar" class="v-icon-btn d-none v-hide-mobile" style="width:36px;height:36px;justify-content:center;">
+      {{template "icon" "panel-left-open"}}
+    </button>
   </div>
 
-  <div class="v-sidebar-section">
-    <a href="/" class="v-workspace-btn" aria-label="Quality operations workspace">
-      <span class="v-workspace-badge">{{.WorkspaceBadge}}</span>
-      <span class="v-workspace-label v-hide-collapsed v-hide-mobile">{{.WorkspaceName}}</span>
-    </a>
+  <div class="v-sidebar-section v-hide-collapsed v-hide-mobile position-relative">
+    <button id="project-switcher-btn" type="button" class="v-workspace-btn w-100 justify-content-between" aria-expanded="false" aria-label="Select active project">
+      <div class="d-flex align-items-center gap-2 min-w-0">
+        <span class="v-workspace-badge">{{if .ActiveProjectCode}}{{.ActiveProjectCode}}{{else}}ALL{{end}}</span>
+        <span class="v-workspace-label text-truncate">{{if .ActiveProjectName}}{{.ActiveProjectName}}{{else}}All Projects{{end}}</span>
+      </div>
+      {{template "icon" "chevron-down"}}
+    </button>
+    <div id="project-switcher-menu" class="d-none position-absolute start-0 end-0 mt-1 mx-2 rounded border bg-white shadow-sm p-2" style="z-index:1060;">
+      <input id="project-switcher-search" type="search" placeholder="Search projects..." class="form-control form-control-sm mb-2" style="height:28px;font-size:11px;" aria-label="Search projects in selector" />
+      <div style="max-height:220px;overflow-y:auto;">
+        <form method="post" action="/context/project" class="m-0">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}" />
+          <input type="hidden" name="project_id" value="0" />
+          <button type="submit" data-proj-label="all projects" class="v-proj-opt btn btn-link w-100 text-start px-2 py-1 rounded {{if eq .ActiveProjectID 0}}fw-semibold bg-light{{end}}" style="font-size:11px;text-decoration:none;color:var(--foreground);">
+            All Projects (Portfolio)
+          </button>
+        </form>
+        {{range .SidebarProjects}}
+        <form method="post" action="/context/project" class="m-0">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}" />
+          <input type="hidden" name="project_id" value="{{.ID}}" />
+          <button type="submit" data-proj-label="{{.Code}} {{.Name}}" class="v-proj-opt btn btn-link w-100 text-start px-2 py-1 rounded text-truncate {{if eq $.ActiveProjectID .ID}}fw-semibold bg-light{{end}}" style="font-size:11px;text-decoration:none;color:var(--foreground);">
+            <span style="color:var(--muted-foreground);">{{.Code}}</span> · {{.Name}}
+          </button>
+        </form>
+        {{end}}
+      </div>
+    </div>
   </div>
 
   <div class="v-nav-group">
-    <p class="v-nav-heading v-hide-collapsed v-hide-mobile">Workspace</p>
+    <p class="v-nav-heading v-hide-collapsed v-hide-mobile">{{if .ActiveProjectCode}}{{.ActiveProjectCode}} Workspace{{else}}Project Workspace{{end}}</p>
     <nav aria-label="Main navigation" class="v-nav-list">
       {{range .NavItems}}
       <a href="{{.Href}}"
@@ -36,15 +63,6 @@
   </div>
 
   <div class="v-sidebar-footer">
-    <div class="v-pulse-card v-hide-collapsed v-hide-mobile">
-      <div class="d-flex align-items-center justify-content-between mb-1">
-        <span class="v-pulse-title">Release readiness</span>
-        <span class="v-tone-progress">{{template "icon" "activity"}}</span>
-      </div>
-      <p class="v-pulse-copy">Check live test completion and defect blockers across projects.</p>
-      <a href="{{.PulseHref}}" class="v-pulse-link">Review assessments {{template "icon" "chevron-right"}}</a>
-    </div>
-
     <div class="v-profile-row">
       <span class="v-avatar v-avatar-md v-avatar-indigo">{{.UserInitials}}</span>
       <div class="min-w-0 flex-grow-1 v-hide-collapsed v-hide-mobile">
@@ -71,4 +89,16 @@
     </div>
   </div>
 </aside>
+<script>
+  (function () {
+    try {
+      if (localStorage.getItem("verity_sidebar_collapsed") === "1") {
+        var sb = document.getElementById("app-sidebar");
+        var eb = document.getElementById("sidebar-expand-btn");
+        if (sb) sb.classList.add("is-collapsed");
+        if (eb) eb.classList.remove("d-none");
+      }
+    } catch (e) {}
+  })();
+</script>
 {{end}}

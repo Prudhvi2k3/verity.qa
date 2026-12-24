@@ -42,6 +42,9 @@ type Category struct {
 type TestCase struct {
 	ID                   int64
 	Code                 string
+	ProjectID            *int64
+	ProjectCode          string
+	ProjectName          string
 	CategoryID           int64
 	CategoryName         string
 	Module               string
@@ -88,13 +91,16 @@ type SummaryStats struct {
 
 // ListFilter holds search, filter, sort, and pagination parameters.
 type ListFilter struct {
-	Query      string
-	CategoryID int64
-	Priority   string
-	Status     string
-	SortBy     string
-	Page       int
-	PageSize   int
+	Query           string
+	CategoryID      int64
+	Priority        string
+	Status          string
+	SortBy          string
+	Page            int
+	PageSize        int
+	ProjectID       int64
+	VisibleToUserID int64
+	VisibleIsAdmin  bool
 }
 
 // ListResult holds a paginated page of test cases.
@@ -108,8 +114,10 @@ type ListResult struct {
 
 // CreateInput holds fields for creating a new test case and its v1 snapshot.
 type CreateInput struct {
-	Code           string
-	Title          string
+	Code            string
+	ProjectID       *int64
+	OriginProjectID *int64
+	Title           string
 	Description    string
 	CategoryID     int64
 	Module         string
@@ -124,6 +132,7 @@ type CreateInput struct {
 // UpdateInput holds fields for editing a test case (creates a new immutable version).
 type UpdateInput struct {
 	Code           string
+	ProjectID      *int64
 	Title          string
 	Description    string
 	CategoryID     int64
@@ -136,10 +145,19 @@ type UpdateInput struct {
 	ExpectedResult string
 }
 
+// ProjectOption represents a project available for private test case scoping.
+type ProjectOption struct {
+	ID   int64
+	Code string
+	Name string
+}
+
 // Repository defines test case library persistence operations.
 type Repository interface {
 	ListCategories(ctx context.Context) ([]Category, error)
 	CreateCategory(ctx context.Context, name, description string, actor *auth.SessionUser) (Category, error)
+	DeleteCategory(ctx context.Context, categoryID, migrateToCategoryID int64, actor *auth.SessionUser) error
+	ListVisibleProjects(ctx context.Context, actor *auth.SessionUser) ([]ProjectOption, error)
 	Summary(ctx context.Context) (SummaryStats, error)
 	List(ctx context.Context, filter ListFilter) (ListResult, error)
 	GetByID(ctx context.Context, id int64, versionNum int) (TestCase, []Version, Version, error)
@@ -218,6 +236,38 @@ func (s *Store) ListCategories(ctx context.Context) ([]Category, error) {
 	return cats, rows.Err()
 }
 
+// ListVisibleProjects returns active projects visible to actor for scoping private test cases.
+func (s *Store) ListVisibleProjects(ctx context.Context, actor *auth.SessionUser) ([]ProjectOption, error) {
+	isAdmin := actor != nil && actor.Role == "admin"
+	var actorID int64
+	if actor != nil {
+		actorID = actor.ID
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, code, name
+		FROM projects p
+		WHERE status <> 'Archived'
+		  AND ($1::boolean = TRUE OR p.owner_id = $2 OR EXISTS (
+		      SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $2
+		  ))
+		ORDER BY code ASC
+	`, isAdmin, actorID)
+	if err != nil {
+		return nil, fmt.Errorf("listing visible projects: %w", err)
+	}
+	defer rows.Close()
+
+	var out []ProjectOption
+	for rows.Next() {
+		var p ProjectOption
+		if err := rows.Scan(&p.ID, &p.Code, &p.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // CreateCategory inserts a new test category.
 func (s *Store) CreateCategory(ctx context.Context, name, description string, actor *auth.SessionUser) (Category, error) {
 	if !CanManageLibrary(actor) {
@@ -238,7 +288,64 @@ func (s *Store) CreateCategory(ctx context.Context, name, description string, ac
 	return c, nil
 }
 
-// Summary returns counts across all non-archived test cases.
+// DeleteCategory deletes a category, optionally migrating its test cases to another category first.
+func (s *Store) DeleteCategory(ctx context.Context, categoryID, migrateToCategoryID int64, actor *auth.SessionUser) error {
+	if !CanManageLibrary(actor) {
+		return ErrForbidden
+	}
+	if migrateToCategoryID == categoryID {
+		return errors.New("target migration category must be different from the deleted category")
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("starting transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if migrateToCategoryID > 0 {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM test_categories WHERE id = $1)`, migrateToCategoryID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return errors.New("target migration category not found")
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE test_cases SET category_id = $1, updated_at = NOW() WHERE category_id = $2`,
+			migrateToCategoryID, categoryID,
+		); err != nil {
+			return fmt.Errorf("migrating test cases: %w", err)
+		}
+	} else {
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM test_cases WHERE category_id = $1`, categoryID).Scan(&count); err != nil {
+			return err
+		}
+		if count > 0 {
+			return fmt.Errorf("category has %d test case(s); select a target category to migrate them before deleting", count)
+		}
+	}
+
+	var name string
+	if err := tx.QueryRow(ctx, `DELETE FROM test_categories WHERE id = $1 RETURNING name`, categoryID).Scan(&name); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("category not found")
+		}
+		return fmt.Errorf("deleting category: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, entity_type, entity_id, action, summary) VALUES ($1, 'category', $2, 'deleted', $3)`,
+		actor.ID, categoryID, fmt.Sprintf("Deleted category %s (migrated_to=%d)", name, migrateToCategoryID),
+	); err != nil {
+		return fmt.Errorf("recording category deletion audit log: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+// Summary returns counts across all non-archived public library test cases.
 func (s *Store) Summary(ctx context.Context) (SummaryStats, error) {
 	const sql = `
 		SELECT
@@ -247,6 +354,7 @@ func (s *Store) Summary(ctx context.Context) (SummaryStats, error) {
 			COUNT(*) FILTER (WHERE status = 'In review'),
 			COUNT(*) FILTER (WHERE status = 'Draft')
 		FROM test_cases
+		WHERE project_id IS NULL
 	`
 	var stats SummaryStats
 	if err := s.pool.QueryRow(ctx, sql).Scan(&stats.Total, &stats.Approved, &stats.InReview, &stats.Draft); err != nil {
@@ -288,9 +396,13 @@ func (s *Store) List(ctx context.Context, f ListFilter) (ListResult, error) {
 		  AND ($2 = 0 OR tc.category_id = $2)
 		  AND ($3 = '' OR tc.priority = $3)
 		  AND ($4 = '' OR tc.status = $4)
+		  AND (
+		      ($5::bigint = 0 AND tc.project_id IS NULL)
+		      OR ($5::bigint > 0 AND (tc.project_id IS NULL OR tc.project_id = $5::bigint))
+		  )
 	`
 	var total int
-	if err := s.pool.QueryRow(ctx, countSQL, q, f.CategoryID, pri, st).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, countSQL, q, f.CategoryID, pri, st, f.ProjectID).Scan(&total); err != nil {
 		return ListResult{}, fmt.Errorf("counting test cases: %w", err)
 	}
 
@@ -304,12 +416,14 @@ func (s *Store) List(ctx context.Context, f ListFilter) (ListResult, error) {
 	offset := (page - 1) * pageSize
 
 	listSQL := fmt.Sprintf(`
-		SELECT tc.id, tc.code, tc.category_id, cat.name, tc.module, tc.priority, tc.status,
+		SELECT tc.id, tc.code, tc.project_id, COALESCE(p.code, ''), COALESCE(p.name, ''),
+		       tc.category_id, cat.name, tc.module, tc.priority, tc.status,
 		       tc.current_version_number, v.title, v.description, v.preconditions, v.test_inputs,
 		       v.steps, v.expected_result, tc.created_by, cu.full_name,
 		       COALESCE(tc.updated_by, tc.created_by), COALESCE(uu.full_name, cu.full_name),
 		       tc.created_at, tc.updated_at
 		FROM test_cases tc
+		LEFT JOIN projects p ON p.id = tc.project_id
 		JOIN test_categories cat ON cat.id = tc.category_id
 		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
 		JOIN users cu ON cu.id = tc.created_by
@@ -320,11 +434,15 @@ func (s *Store) List(ctx context.Context, f ListFilter) (ListResult, error) {
 		  AND ($2 = 0 OR tc.category_id = $2)
 		  AND ($3 = '' OR tc.priority = $3)
 		  AND ($4 = '' OR tc.status = $4)
+		  AND (
+		      ($5::bigint = 0 AND tc.project_id IS NULL)
+		      OR ($5::bigint > 0 AND (tc.project_id IS NULL OR tc.project_id = $5::bigint))
+		  )
 		ORDER BY %s
-		LIMIT $5 OFFSET $6
+		LIMIT $6 OFFSET $7
 	`, orderClause)
 
-	rows, err := s.pool.Query(ctx, listSQL, q, f.CategoryID, pri, st, pageSize, offset)
+	rows, err := s.pool.Query(ctx, listSQL, q, f.CategoryID, pri, st, f.ProjectID, pageSize, offset)
 	if err != nil {
 		return ListResult{}, fmt.Errorf("listing test cases: %w", err)
 	}
@@ -354,12 +472,14 @@ func (s *Store) List(ctx context.Context, f ListFilter) (ListResult, error) {
 // GetByID loads a test case, its full immutable version history, and the selected version.
 func (s *Store) GetByID(ctx context.Context, id int64, versionNum int) (TestCase, []Version, Version, error) {
 	const tcSQL = `
-		SELECT tc.id, tc.code, tc.category_id, cat.name, tc.module, tc.priority, tc.status,
+		SELECT tc.id, tc.code, tc.project_id, COALESCE(p.code, ''), COALESCE(p.name, ''),
+		       tc.category_id, cat.name, tc.module, tc.priority, tc.status,
 		       tc.current_version_number, v.title, v.description, v.preconditions, v.test_inputs,
 		       v.steps, v.expected_result, tc.created_by, cu.full_name,
 		       COALESCE(tc.updated_by, tc.created_by), COALESCE(uu.full_name, cu.full_name),
 		       tc.created_at, tc.updated_at
 		FROM test_cases tc
+		LEFT JOIN projects p ON p.id = tc.project_id
 		JOIN test_categories cat ON cat.id = tc.category_id
 		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
 		JOIN users cu ON cu.id = tc.created_by
@@ -462,15 +582,24 @@ func (s *Store) Create(ctx context.Context, input CreateInput, actor *auth.Sessi
 
 	var tcID int64
 	err = tx.QueryRow(ctx, `
-		INSERT INTO test_cases (code, category_id, module, priority, status, current_version_number, created_by, updated_by)
-		VALUES ($1, $2, $3, $4, $5, 1, $6, $6)
+		INSERT INTO test_cases (code, project_id, origin_project_id, category_id, module, priority, status, current_version_number, created_by, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $8)
 		RETURNING id
-	`, code, input.CategoryID, strings.TrimSpace(input.Module), input.Priority, status, actor.ID).Scan(&tcID)
+	`, code, input.ProjectID, input.OriginProjectID, input.CategoryID, strings.TrimSpace(input.Module), input.Priority, status, actor.ID).Scan(&tcID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return TestCase{}, ErrDuplicateCode
 		}
 		return TestCase{}, fmt.Errorf("inserting test case: %w", err)
+	}
+
+	if input.ProjectID != nil && *input.ProjectID > 0 {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO project_test_cases (project_id, test_case_id, added_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+			*input.ProjectID, tcID, actor.ID,
+		); err != nil {
+			return TestCase{}, fmt.Errorf("assigning private test case to project: %w", err)
+		}
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -481,6 +610,10 @@ func (s *Store) Create(ctx context.Context, input CreateInput, actor *auth.Sessi
 		stepsJSON, strings.TrimSpace(input.ExpectedResult), actor.ID,
 	); err != nil {
 		return TestCase{}, fmt.Errorf("inserting test case v1: %w", err)
+	}
+
+	if err := autoLinkTestCaseTx(ctx, tx, tcID, input.ProjectID, input.Module, input.Title, input.Description, input.TestInputs); err != nil {
+		return TestCase{}, fmt.Errorf("auto-linking traceability: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx,
@@ -524,8 +657,9 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateInput, actor *
 
 	var code string
 	var currentVer int
-	err = tx.QueryRow(ctx, `SELECT code, current_version_number FROM test_cases WHERE id = $1 FOR UPDATE`, id).
-		Scan(&code, &currentVer)
+	var existingProjectID *int64
+	err = tx.QueryRow(ctx, `SELECT code, current_version_number, project_id FROM test_cases WHERE id = $1 FOR UPDATE`, id).
+		Scan(&code, &currentVer, &existingProjectID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return TestCase{}, ErrTestCaseNotFound
@@ -537,28 +671,57 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateInput, actor *
 	if updatedCode := strings.TrimSpace(strings.ToUpper(input.Code)); updatedCode != "" {
 		code = updatedCode
 	}
+	targetProjectID := existingProjectID
+	if input.ProjectID != nil {
+		if *input.ProjectID <= 0 {
+			targetProjectID = nil
+		} else {
+			targetProjectID = input.ProjectID
+		}
+	}
 
 	nextVer := currentVer + 1
-	if _, err := tx.Exec(ctx, `
+	var newVerID int64
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO test_case_versions (test_case_id, version_number, title, description, preconditions, test_inputs, steps, expected_result, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id
 	`, id, nextVer, strings.TrimSpace(input.Title), strings.TrimSpace(input.Description),
 		strings.TrimSpace(input.Preconditions), strings.TrimSpace(input.TestInputs),
 		stepsJSON, strings.TrimSpace(input.ExpectedResult), actor.ID,
-	); err != nil {
+	).Scan(&newVerID); err != nil {
 		return TestCase{}, fmt.Errorf("inserting test case v%d: %w", nextVer, err)
 	}
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE test_cases
-		SET code = $1, category_id = $2, module = $3, priority = $4, status = $5,
-		    current_version_number = $6, updated_by = $7, updated_at = NOW()
-		WHERE id = $8
-	`, code, input.CategoryID, strings.TrimSpace(input.Module), input.Priority, input.Status, nextVer, actor.ID, id); err != nil {
+		SET code = $1, project_id = $2, category_id = $3, module = $4, priority = $5, status = $6,
+		    current_version_number = $7, updated_by = $8, updated_at = NOW()
+		WHERE id = $9
+	`, code, targetProjectID, input.CategoryID, strings.TrimSpace(input.Module), input.Priority, input.Status, nextVer, actor.ID, id); err != nil {
 		if isUniqueViolation(err) {
 			return TestCase{}, ErrDuplicateCode
 		}
 		return TestCase{}, fmt.Errorf("updating test case %d: %w", id, err)
+	}
+
+	// Sync any Not-run assignments in active (non-Completed) testing instances to the new revision.
+	if _, err := tx.Exec(ctx, `
+		UPDATE test_instance_cases tic
+		SET test_case_version_id = $1
+		FROM testing_instances ti
+		WHERE tic.testing_instance_id = ti.id
+		  AND tic.test_case_id = $2
+		  AND ti.status <> 'Completed'
+		  AND NOT EXISTS (
+		      SELECT 1 FROM test_executions te WHERE te.test_instance_case_id = tic.id
+		  )
+	`, newVerID, id); err != nil {
+		return TestCase{}, fmt.Errorf("syncing not-run instance cases: %w", err)
+	}
+
+	if err := autoLinkTestCaseTx(ctx, tx, id, targetProjectID, input.Module, input.Title, input.Description, input.TestInputs); err != nil {
+		return TestCase{}, fmt.Errorf("auto-linking traceability: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx,
@@ -623,7 +786,8 @@ func scanTestCase(r rowScanner) (TestCase, error) {
 	var tc TestCase
 	var stepsRaw []byte
 	err := r.Scan(
-		&tc.ID, &tc.Code, &tc.CategoryID, &tc.CategoryName, &tc.Module, &tc.Priority, &tc.Status,
+		&tc.ID, &tc.Code, &tc.ProjectID, &tc.ProjectCode, &tc.ProjectName,
+		&tc.CategoryID, &tc.CategoryName, &tc.Module, &tc.Priority, &tc.Status,
 		&tc.CurrentVersionNumber, &tc.Title, &tc.Description, &tc.Preconditions, &tc.TestInputs,
 		&stepsRaw, &tc.ExpectedResult, &tc.CreatedBy, &tc.CreatedByName,
 		&tc.UpdatedBy, &tc.UpdatedByName, &tc.CreatedAt, &tc.UpdatedAt,
@@ -633,6 +797,28 @@ func scanTestCase(r rowScanner) (TestCase, error) {
 	}
 	_ = json.Unmarshal(stepsRaw, &tc.Steps)
 	return tc, nil
+}
+
+func autoLinkTestCaseTx(ctx context.Context, tx pgx.Tx, tcID int64, projectID *int64, module, title, description, testInputs string) error {
+	var pid int64
+	if projectID != nil {
+		pid = *projectID
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO requirement_test_cases (requirement_id, test_case_id)
+		SELECT r.id, $1
+		FROM requirements r
+		LEFT JOIN project_test_cases ptc ON ptc.project_id = r.project_id AND ptc.test_case_id = $1
+		WHERE (ptc.test_case_id IS NOT NULL OR ($2::bigint > 0 AND r.project_id = $2::bigint))
+		  AND (
+		      (NULLIF(TRIM($3), '') IS NOT NULL AND (r.title ILIKE '%' || TRIM($3) || '%' OR r.description ILIKE '%' || TRIM($3) || '%'))
+		      OR $4 ILIKE '%' || r.code || '%'
+		      OR $5 ILIKE '%' || r.code || '%'
+		      OR $6 ILIKE '%' || r.code || '%'
+		  )
+		ON CONFLICT (requirement_id, test_case_id) DO NOTHING
+	`, tcID, pid, strings.TrimSpace(module), title, description, testInputs)
+	return err
 }
 
 func isUniqueViolation(err error) bool {

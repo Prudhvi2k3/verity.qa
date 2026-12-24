@@ -26,6 +26,8 @@ type ImportPageData struct {
 	Projects         []projects.Project
 	SelectedProjID   int64
 	ValidationErrors []ValidationError
+	ModifiedCases    []ModifiedTestCase
+	UpdateExisting   bool
 	Summary          *ImportSummary
 	BulkSummary      *BulkSummary
 	CanImport        bool
@@ -95,6 +97,22 @@ func (h *Handler) ExportDefects(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = f.Close() }()
 
+	writeWorkbookResponse(w, f, filename)
+}
+
+// ExportProject handles GET /projects/{id}/export.
+func (h *Handler) ExportProject(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	projectID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	f, filename, err := h.exporter.ExportProject(r.Context(), projectID, actor)
+	if err != nil {
+		http.Error(w, "Unable to export project: "+err.Error(), http.StatusForbidden)
+		return
+	}
 	writeWorkbookResponse(w, f, filename)
 }
 
@@ -266,12 +284,20 @@ func (h *Handler) HandleImport(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = wb.Close() }()
 
-	summary, valErrs, err := ImportWorkbook(r.Context(), h.pool, wb, projID, actor)
+	updateExisting := r.FormValue("update_existing") == "1" || r.FormValue("update_existing") == "true"
+	summary, valErrs, err := ImportWorkbookWithOptions(r.Context(), h.pool, wb, projID, actor, updateExisting)
 	if err != nil {
 		if errors.Is(err, ErrValidationFailed) {
 			data.ValidationErrors = valErrs
 			data.Error = fmt.Sprintf("Workbook validation failed with %d issue(s). No records were imported.", len(valErrs))
 			h.renderer.RenderStatus(w, r, http.StatusUnprocessableEntity, "import.html", data)
+			return
+		}
+		if errors.Is(err, ErrModifiedTestCasesConfirm) {
+			data.ModifiedCases = summary.ModifiedCases
+			data.UpdateExisting = true
+			data.Error = fmt.Sprintf("%d existing test case(s) were modified in Excel. Check 'Create new versions for modified test cases' and re-upload to create new versions.", len(summary.ModifiedCases))
+			h.renderer.RenderStatus(w, r, http.StatusConflict, "import.html", data)
 			return
 		}
 		data.Error = "Import failed: " + err.Error()

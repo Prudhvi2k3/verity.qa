@@ -12,10 +12,38 @@
     </div>
     {{if .CanCreate}}
     <div class="d-flex flex-shrink-0 align-items-center gap-2">
+      <form class="m-0" hx-post="/traceability/auto-link" hx-target="#traceability-content" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+        <input type="hidden" name="project_id" value="{{.Filter.ProjectID}}" />
+        <button type="submit" class="v-btn-outline-sm" title="Auto-link test cases matching requirement code (REQ-XXX) or module">
+          {{template "icon" "link-2"}} Auto-link
+        </button>
+      </form>
       <button type="button" class="v-btn-primary-sm" data-bs-toggle="modal" data-bs-target="#createReqModal">
         {{template "icon" "plus"}} Add requirement
       </button>
     </div>
+    {{end}}
+  </div>
+
+  <!-- Project-wise Scope Switcher -->
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <span style="font-size:11px;color:var(--muted-foreground);font-weight:500;">Project scope:</span>
+    <a href="/traceability?project=0"
+       hx-get="/traceability?project=0"
+       hx-target="#traceability-content"
+       hx-swap="outerHTML"
+       hx-push-url="true"
+       class="{{if eq .Filter.ProjectID 0}}v-btn-primary-sm{{else}}v-btn-outline-sm{{end}}"
+       style="height:28px;padding:0 10px;font-size:11px;">All projects</a>
+    {{range .Projects}}
+    <a href="/traceability?project={{.ID}}"
+       hx-get="/traceability?project={{.ID}}"
+       hx-target="#traceability-content"
+       hx-swap="outerHTML"
+       hx-push-url="true"
+       class="{{if eq $.Filter.ProjectID .ID}}v-btn-primary-sm{{else}}v-btn-outline-sm{{end}}"
+       style="height:28px;padding:0 10px;font-size:11px;">{{.Code}} · {{.Name}}</a>
     {{end}}
   </div>
 
@@ -84,7 +112,7 @@
             <div class="col-4">
               <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Project</label>
               <select name="project_id" required class="form-select form-select-sm" style="height:36px;">
-                {{range .Projects}}<option value="{{.ID}}">{{.Code}} · {{.Name}}</option>{{end}}
+                {{range .Projects}}<option value="{{.ID}}" {{if eq $.Filter.ProjectID .ID}}selected{{end}}>{{.Code}} · {{.Name}}</option>{{end}}
               </select>
             </div>
             <div class="col-5">
@@ -114,11 +142,12 @@
               </select>
             </div>
           </div>
-          <div>
+          <div data-filter-scope>
             <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Link test cases (optional)</label>
+            <input type="search" data-filter-search placeholder="Filter test cases..." class="form-control form-control-sm mb-1" style="height:30px;font-size:11px;" />
             <div class="border rounded p-2" style="max-height:150px;overflow-y:auto;">
               {{range .TestCases}}
-              <label class="d-flex align-items-center gap-2 py-1" style="font-size:12px;cursor:pointer;">
+              <label data-filter-item class="d-flex align-items-center gap-2 py-1" style="font-size:12px;cursor:pointer;">
                 <input type="checkbox" name="test_case_ids" value="{{.ID}}" />
                 <span class="fw-medium">{{.Code}}</span> · <span>{{.Title}}</span>
               </label>

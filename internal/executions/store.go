@@ -227,6 +227,7 @@ type Repository interface {
 	RemoveCase(ctx context.Context, instanceID, caseItemID int64, actor *auth.SessionUser) error
 	GetCaseDetail(ctx context.Context, instanceID, caseItemID int64, actor *auth.SessionUser) (Instance, InstanceCase, []ExecutionRecord, string, error)
 	RecordExecution(ctx context.Context, instanceID, caseItemID int64, in RecordExecutionInput, ev *NewEvidenceInput, actor *auth.SessionUser) (ExecutionRecord, error)
+	AddExecutionEvidence(ctx context.Context, instanceID, caseItemID, execID int64, ev NewEvidenceInput, actor *auth.SessionUser) error
 	GetEvidenceForDownload(ctx context.Context, evidenceID int64, actor *auth.SessionUser) (EvidenceItem, error)
 }
 
@@ -1041,6 +1042,31 @@ func (s *Store) RecordExecution(ctx context.Context, instanceID, caseItemID int6
 		return ExecutionRecord{}, err
 	}
 	return rec, nil
+}
+
+// AddExecutionEvidence attaches an additional evidence file to an existing execution record.
+func (s *Store) AddExecutionEvidence(ctx context.Context, instanceID, caseItemID, execID int64, ev NewEvidenceInput, actor *auth.SessionUser) error {
+	_, role, err := s.loadInstanceWithAccess(ctx, instanceID, actor)
+	if err != nil {
+		return err
+	}
+	var assigneeID *int64
+	if err := s.pool.QueryRow(ctx, `SELECT assignee_id FROM test_instance_cases WHERE id = $1 AND testing_instance_id = $2`, caseItemID, instanceID).Scan(&assigneeID); err != nil {
+		return err
+	}
+	if !CanExecuteCase(actor, role, assigneeID) {
+		return ErrForbidden
+	}
+	var nextEvNum int64
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) + 2001 FROM evidence_attachments`).Scan(&nextEvNum); err != nil {
+		return err
+	}
+	evCode := fmt.Sprintf("EV-%d", nextEvNum)
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO evidence_attachments (code, test_execution_id, file_name, content_type, file_size_bytes, storage_key, uploaded_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, evCode, execID, ev.FileName, ev.ContentType, ev.FileSizeBytes, ev.StorageKey, actor.ID)
+	return err
 }
 
 // GetEvidenceForDownload verifies project membership before returning evidence metadata for download.

@@ -47,6 +47,9 @@ func (h *Handler) ShowReports(w http.ResponseWriter, r *http.Request) {
 	actor, _ := auth.UserFromContext(r.Context())
 
 	projID, _ := strconv.ParseInt(r.URL.Query().Get("project"), 10, 64)
+	if !r.URL.Query().Has("project") && actor != nil && actor.ActiveProjectID > 0 {
+		projID = actor.ActiveProjectID
+	}
 	instID, _ := strconv.ParseInt(r.URL.Query().Get("instance"), 10, 64)
 	fromStr := strings.TrimSpace(r.URL.Query().Get("from"))
 	toStr := strings.TrimSpace(r.URL.Query().Get("to"))

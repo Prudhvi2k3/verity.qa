@@ -98,6 +98,7 @@ type Repository interface {
 	Update(ctx context.Context, id int64, in UpdateInput, actor *auth.SessionUser) (Requirement, error)
 	LinkTestCases(ctx context.Context, reqID int64, testCaseIDs []int64, actor *auth.SessionUser) (int, error)
 	UnlinkTestCase(ctx context.Context, reqID, testCaseID int64, actor *auth.SessionUser) error
+	AutoLink(ctx context.Context, projectID int64, actor *auth.SessionUser) (int, error)
 }
 
 // Store implements Repository backed by PostgreSQL.
@@ -338,6 +339,10 @@ func (s *Store) Create(ctx context.Context, in CreateInput, actor *auth.SessionU
 		}
 	}
 
+	if err := autoLinkRequirementTx(ctx, tx, id, in.ProjectID, code, strings.TrimSpace(in.Title), strings.TrimSpace(in.Description)); err != nil {
+		return Requirement{}, err
+	}
+
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
 		 VALUES ($1, $2, 'requirement', $3, 'created', $4)`,
@@ -370,6 +375,23 @@ func (s *Store) Update(ctx context.Context, id int64, in UpdateInput, actor *aut
 	`, strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), in.Priority, in.Status, id); err != nil {
 		return Requirement{}, err
 	}
+
+	_, _ = s.pool.Exec(ctx, `
+		INSERT INTO requirement_test_cases (requirement_id, test_case_id)
+		SELECT $1, tc.id
+		FROM test_cases tc
+		LEFT JOIN project_test_cases ptc ON ptc.project_id = $2 AND ptc.test_case_id = tc.id
+		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+		WHERE tc.status <> 'Archived'
+		  AND (ptc.test_case_id IS NOT NULL OR tc.project_id = $2)
+		  AND (
+		      (NULLIF(TRIM(tc.module), '') IS NOT NULL AND ($4 ILIKE '%' || TRIM(tc.module) || '%' OR $5 ILIKE '%' || TRIM(tc.module) || '%'))
+		      OR v.title ILIKE '%' || $3 || '%'
+		      OR v.description ILIKE '%' || $3 || '%'
+		      OR v.test_inputs ILIKE '%' || $3 || '%'
+		  )
+		ON CONFLICT (requirement_id, test_case_id) DO NOTHING
+	`, id, req.ProjectID, req.Code, strings.TrimSpace(in.Title), strings.TrimSpace(in.Description))
 
 	_, _ = s.pool.Exec(ctx,
 		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
@@ -422,6 +444,74 @@ func (s *Store) UnlinkTestCase(ctx context.Context, reqID, testCaseID int64, act
 		`DELETE FROM requirement_test_cases WHERE requirement_id = $1 AND test_case_id = $2`,
 		reqID, testCaseID,
 	)
+	return err
+}
+
+// AutoLink automatically links project test cases to requirements matching by Module or REQ-XXX code.
+func (s *Store) AutoLink(ctx context.Context, projectID int64, actor *auth.SessionUser) (int, error) {
+	if actor == nil {
+		return 0, ErrForbidden
+	}
+	if projectID > 0 {
+		role, err := s.resolveProjectRole(ctx, projectID, actor)
+		if err != nil {
+			return 0, err
+		}
+		if !CanManageRequirements(actor, role) {
+			return 0, ErrForbidden
+		}
+	} else if actor.Role != "admin" && actor.Role != "qa_lead" {
+		return 0, ErrForbidden
+	}
+
+	isAdmin := actor.Role == "admin"
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO requirement_test_cases (requirement_id, test_case_id)
+		SELECT r.id, tc.id
+		FROM requirements r
+		JOIN projects p ON p.id = r.project_id
+		JOIN project_test_cases ptc ON ptc.project_id = r.project_id
+		JOIN test_cases tc ON tc.id = ptc.test_case_id
+		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+		WHERE tc.status <> 'Archived'
+		  AND ($1::bigint = 0 OR r.project_id = $1::bigint)
+		  AND ($2::boolean = TRUE OR p.owner_id = $3 OR EXISTS (
+		      SELECT 1 FROM project_members pm
+		      WHERE pm.project_id = p.id AND pm.user_id = $3 AND pm.project_role IN ('project_owner', 'qa_lead')
+		  ))
+		  AND (
+		      (NULLIF(TRIM(tc.module), '') IS NOT NULL AND (r.title ILIKE '%' || TRIM(tc.module) || '%' OR r.description ILIKE '%' || TRIM(tc.module) || '%'))
+		      OR v.title ILIKE '%' || r.code || '%'
+		      OR v.description ILIKE '%' || r.code || '%'
+		      OR v.test_inputs ILIKE '%' || r.code || '%'
+		  )
+		ON CONFLICT (requirement_id, test_case_id) DO NOTHING
+	`, projectID, isAdmin, actor.ID)
+	if err != nil {
+		return 0, fmt.Errorf("auto-linking traceability: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+func autoLinkRequirementTx(ctx context.Context, tx interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, reqID, projectID int64, code, title, description string) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO requirement_test_cases (requirement_id, test_case_id)
+		SELECT $1, tc.id
+		FROM test_cases tc
+		LEFT JOIN project_test_cases ptc ON ptc.project_id = $2 AND ptc.test_case_id = tc.id
+		JOIN test_case_versions v ON v.test_case_id = tc.id AND v.version_number = tc.current_version_number
+		WHERE tc.status <> 'Archived'
+		  AND (ptc.test_case_id IS NOT NULL OR tc.project_id = $2)
+		  AND (
+		      (NULLIF(TRIM(tc.module), '') IS NOT NULL AND ($4 ILIKE '%' || TRIM(tc.module) || '%' OR $5 ILIKE '%' || TRIM(tc.module) || '%'))
+		      OR v.title ILIKE '%' || $3 || '%'
+		      OR v.description ILIKE '%' || $3 || '%'
+		      OR v.test_inputs ILIKE '%' || $3 || '%'
+		  )
+		ON CONFLICT (requirement_id, test_case_id) DO NOTHING
+	`, reqID, projectID, code, title, description)
 	return err
 }
 
