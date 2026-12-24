@@ -265,6 +265,36 @@ func (h *Handler) RestoreProject(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
 }
 
+// DeleteProject handles POST /projects/{id}/delete.
+func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.UserFromContext(r.Context())
+	projectID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+
+	if err := h.repo.Delete(r.Context(), projectID, actor); err != nil {
+		if errors.Is(err, ErrForbidden) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, ErrProjectNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "Failed to delete project.", http.StatusInternalServerError)
+		return
+	}
+
+	if web.IsHTMX(r) {
+		w.Header().Set("HX-Redirect", "/projects")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	http.Redirect(w, r, "/projects", http.StatusSeeOther)
+}
+
 // UpsertMember handles POST /projects/{id}/members.
 func (h *Handler) UpsertMember(w http.ResponseWriter, r *http.Request) {
 	actor, _ := auth.UserFromContext(r.Context())

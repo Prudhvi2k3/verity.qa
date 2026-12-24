@@ -208,7 +208,24 @@ func (m *memProjectRepo) Restore(_ context.Context, projectID int64, actor *auth
 	m.items[0] = p
 	return p, nil
 }
-
+func (m *memProjectRepo) Delete(_ context.Context, projectID int64, actor *auth.SessionUser) error {
+	_, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return projects.ErrForbidden
+	}
+	for i, p := range m.items {
+		if p.ID == projectID {
+			m.items = append(m.items[:i], m.items[i+1:]...)
+			delete(m.members, projectID)
+			delete(m.testCases, projectID)
+			return nil
+		}
+	}
+	return projects.ErrProjectNotFound
+}
 func (m *memProjectRepo) UpsertMember(_ context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error {
 	_, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
 	if err != nil {
@@ -1093,6 +1110,13 @@ func TestProjectPermissionsAndCRUD(t *testing.T) {
 	if recAllowed.Code != http.StatusOK {
 		t.Fatalf("expected 200 for project member, got %d", recAllowed.Code)
 	}
+	reqManagerView := httptest.NewRequest(http.MethodGet, "/projects/1", nil)
+	reqManagerView.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recManagerView := httptest.NewRecorder()
+	router.ServeHTTP(recManagerView, reqManagerView)
+	if !strings.Contains(recManagerView.Body.String(), "Delete project") || !strings.Contains(recManagerView.Body.String(), "This cannot be undone.") {
+		t.Fatal("expected project managers to see the confirmed delete option")
+	}
 
 	// QA engineer cannot archive PRJ-001 -> 403.
 	archForm := url.Values{"csrf_token": {"eng-csrf"}}
@@ -1103,6 +1127,14 @@ func TestProjectPermissionsAndCRUD(t *testing.T) {
 	router.ServeHTTP(recArchDenied, reqArchDenied)
 	if recArchDenied.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-manager archive, got %d", recArchDenied.Code)
+	}
+	reqDeleteDenied := httptest.NewRequest(http.MethodPost, "/projects/1/delete", strings.NewReader(archForm.Encode()))
+	reqDeleteDenied.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDeleteDenied.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recDeleteDenied := httptest.NewRecorder()
+	router.ServeHTTP(recDeleteDenied, reqDeleteDenied)
+	if recDeleteDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-manager delete, got %d", recDeleteDenied.Code)
 	}
 
 	// Admin can archive PRJ-001.
@@ -1123,6 +1155,15 @@ func TestProjectPermissionsAndCRUD(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), reqRestOK)
 	if pRepo.items[0].Status != "Active" {
 		t.Fatalf("expected restored project status 'Active', got %q", pRepo.items[0].Status)
+	}
+
+	reqDeleteOK := httptest.NewRequest(http.MethodPost, "/projects/1/delete", strings.NewReader(archAdminForm.Encode()))
+	reqDeleteOK.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDeleteOK.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recDeleteOK := httptest.NewRecorder()
+	router.ServeHTTP(recDeleteOK, reqDeleteOK)
+	if recDeleteOK.Code != http.StatusSeeOther || len(pRepo.items) != 0 {
+		t.Fatalf("expected project to be deleted and redirected, got status %d and %d projects", recDeleteOK.Code, len(pRepo.items))
 	}
 }
 

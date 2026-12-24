@@ -106,6 +106,7 @@ type Repository interface {
 	Update(ctx context.Context, projectID int64, input UpdateInput, actor *auth.SessionUser) (Project, error)
 	Archive(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error)
 	Restore(ctx context.Context, projectID int64, actor *auth.SessionUser) (Project, error)
+	Delete(ctx context.Context, projectID int64, actor *auth.SessionUser) error
 	UpsertMember(ctx context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error
 	RemoveMember(ctx context.Context, projectID, userID int64, actor *auth.SessionUser) error
 	ListTestCases(ctx context.Context, projectID int64, actor *auth.SessionUser) ([]ProjectTestCase, error)
@@ -534,6 +535,44 @@ func (s *Store) Restore(ctx context.Context, projectID int64, actor *auth.Sessio
 		return Project{}, fmt.Errorf("committing project restore: %w", err)
 	}
 	return p, nil
+}
+
+// Delete permanently removes a project and its dependent data, recording the action in the audit log.
+func (s *Store) Delete(ctx context.Context, projectID int64, actor *auth.SessionUser) error {
+	if _, err := s.checkManagePermission(ctx, projectID, actor); err != nil {
+		return err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("starting transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var projectName string
+	if err := tx.QueryRow(ctx, `SELECT name FROM projects WHERE id = $1 FOR UPDATE`, projectID).Scan(&projectName); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrProjectNotFound
+		}
+		return fmt.Errorf("loading project %d for deletion: %w", projectID, err)
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_logs (actor_id, project_id, entity_type, entity_id, action, summary)
+		 VALUES ($1, $2, 'project', $2, 'deleted', $3)`,
+		actor.ID, projectID, fmt.Sprintf("Permanently deleted project %s", projectName),
+	); err != nil {
+		return fmt.Errorf("recording project deletion audit log: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID); err != nil {
+		return fmt.Errorf("deleting project %d: %w", projectID, err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("committing project deletion: %w", err)
+	}
+	return nil
 }
 
 // UpsertMember adds a user to a project or updates their project-level role.
