@@ -1412,18 +1412,29 @@ func TestExecutionsWorkflowAndPermissions(t *testing.T) {
 		t.Fatalf("expected 403 for qa_engineer transitioning instance, got %d", recTrans.Code)
 	}
 
-	// Missing actual_result or notes is rejected with validation error.
+	// Actual result remains required when execution notes are optional.
 	badRunForm := url.Values{"status": {"Passed"}, "csrf_token": {"eng-csrf"}}
 	reqBadRun := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(badRunForm.Encode()))
 	reqBadRun.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	reqBadRun.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
 	recBadRun := httptest.NewRecorder()
 	router.ServeHTTP(recBadRun, reqBadRun)
-	if !strings.Contains(recBadRun.Body.String(), "Actual result and execution notes are required.") {
-		t.Fatalf("expected validation error when actual_result/notes missing")
+	if !strings.Contains(recBadRun.Body.String(), "Actual result is required.") {
+		t.Fatalf("expected validation error when actual_result is missing")
 	}
 
-	// QA engineer records attempt 1 (In progress) and attempt 2 (Failed + evidence upload).
+	// Execution can be recorded without notes.
+	noNotesForm := url.Values{"status": {"In progress"}, "actual_result": {"Started"}, "csrf_token": {"eng-csrf"}}
+	reqNoNotes := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(noNotesForm.Encode()))
+	reqNoNotes.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqNoNotes.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recNoNotes := httptest.NewRecorder()
+	router.ServeHTTP(recNoNotes, reqNoNotes)
+	if recNoNotes.Code != http.StatusSeeOther && recNoNotes.Code != http.StatusOK {
+		t.Fatalf("expected execution without notes to succeed, got %d", recNoNotes.Code)
+	}
+
+	// QA engineer records another attempt (In progress) and a failed run with evidence.
 	run1Form := url.Values{"status": {"In progress"}, "actual_result": {"Started"}, "notes": {"Testing on Staging"}, "csrf_token": {"eng-csrf"}}
 	reqRun1 := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(run1Form.Encode()))
 	reqRun1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1469,7 +1480,7 @@ func TestExecutionsWorkflowAndPermissions(t *testing.T) {
 	if !strings.Contains(recRunPage.Body.String(), `value="Not applicable"`) {
 		t.Fatal("expected Not applicable execution status option")
 	}
-	notApplicableForm := url.Values{"status": {"Not applicable"}, "actual_result": {"Feature disabled in this build"}, "notes": {"Skipped per release scope"}, "csrf_token": {"eng-csrf"}}
+	notApplicableForm := url.Values{"status": {"Not applicable"}, "actual_result": {"Feature disabled in this build"}, "csrf_token": {"eng-csrf"}}
 	reqNotApplicable := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(notApplicableForm.Encode()))
 	reqNotApplicable.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	reqNotApplicable.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
