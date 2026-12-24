@@ -38,6 +38,12 @@
       </button>
     </form>
     {{end}}
+    <form class="m-0" hx-post="/projects/{{.Project.ID}}/delete" hx-confirm="Permanently delete {{.Project.Name}} and its project data? This cannot be undone." hx-swap="none">
+      <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
+      <button type="submit" class="v-btn-outline-sm" style="color:var(--status-fail);">
+        {{template "icon" "trash-2"}} Delete project
+      </button>
+    </form>
   </div>
   {{end}}
 </div>

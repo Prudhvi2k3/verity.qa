@@ -206,6 +206,7 @@ func (h *Handler) UpdateTestCase(w http.ResponseWriter, r *http.Request) {
 	catID, _ := strconv.ParseInt(r.FormValue("category_id"), 10, 64)
 	steps := ParseSteps(r.FormValue("steps"))
 	input := UpdateInput{
+		Code:           strings.TrimSpace(r.FormValue("code")),
 		Title:          strings.TrimSpace(r.FormValue("title")),
 		Description:    strings.TrimSpace(r.FormValue("description")),
 		CategoryID:     catID,

@@ -44,6 +44,8 @@ func MapExecStatusToExcel(status string) string {
 		return "In Progress"
 	case "Not run":
 		return "Not Started"
+	case "Not applicable":
+		return "Not Applicable"
 	default:
 		return status
 	}
@@ -60,7 +62,9 @@ func MapExcelExecStatusToDB(status string) string {
 		return "Blocked"
 	case "In Progress":
 		return "In progress"
-	case "Not Started", "Not Applicable", "":
+	case "Not Applicable":
+		return "Not applicable"
+	case "Not Started", "":
 		return "Not run"
 	default:
 		return ""

@@ -187,6 +187,15 @@ func TestReadTabularRows_CSV(t *testing.T) {
 	}
 }
 
+func TestExecutionStatusMappingSupportsNotApplicable(t *testing.T) {
+	if got := MapExecStatusToExcel("Not applicable"); got != "Not Applicable" {
+		t.Fatalf("expected Not Applicable workbook status, got %q", got)
+	}
+	if got := MapExcelExecStatusToDB("Not Applicable"); got != "Not applicable" {
+		t.Fatalf("expected Not applicable database status, got %q", got)
+	}
+}
+
 func TestValidateWorkbook_ctOP(t *testing.T) {
 	ctopPath := filepath.Clean(filepath.Join("..", "..", "..", "ctOP_testing_workbook.xlsx"))
 	f, err := excelize.OpenFile(ctopPath)

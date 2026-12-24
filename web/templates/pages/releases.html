@@ -135,7 +135,7 @@
             </div>
           </td>
           <td style="font-size:11px;white-space:nowrap;">
-            <span class="v-tone-pass">{{.Passed}}</span> / <span class="v-tone-fail">{{.Failed}}</span> / <span class="v-tone-blocked">{{.Blocked}}</span> / <span style="color:var(--muted-foreground);">{{.NotRun}}</span>
+            <span class="v-tone-pass">{{.Passed}}</span> / <span class="v-tone-fail">{{.Failed}}</span> / <span class="v-tone-blocked">{{.Blocked}}</span> / <span style="color:var(--muted-foreground);">{{.NotRun}}</span> / <span style="color:var(--muted-foreground);">{{.NotApplicable}} NA</span>
           </td>
           <td>{{.Defects.Critical}} Crit · {{.Defects.High}} High</td>
           <td style="color:var(--muted-foreground);white-space:nowrap;">{{if .TargetDate}}{{.TargetDate.Format "Jan 2, 2006"}}{{else}}—{{end}}</td>

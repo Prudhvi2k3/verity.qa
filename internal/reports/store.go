@@ -26,6 +26,7 @@ type ProjectSummary struct {
 	Status        string
 	Instances     int
 	TotalCases    int
+	NotApplicable int
 	Passed        int
 	Failed        int
 	Blocked       int
@@ -44,6 +45,7 @@ type InstanceSummary struct {
 	Environment   string
 	Status        string
 	TotalCases    int
+	NotApplicable int
 	Passed        int
 	Failed        int
 	Blocked       int
@@ -132,7 +134,8 @@ func (s *Store) Generate(ctx context.Context, actor *auth.SessionUser, f Filter)
 		proj_cases AS (
 			SELECT ti.project_id,
 			       COUNT(DISTINCT ti.id) AS instance_count,
-			       COUNT(tic.id) AS total_cases,
+			       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') <> 'Not applicable') AS total_cases,
+			       COUNT(tic.id) FILTER (WHERE le.status = 'Not applicable') AS not_applicable,
 			       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Passed') AS passed,
 			       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Failed') AS failed,
 			       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Blocked') AS blocked,
@@ -152,6 +155,7 @@ func (s *Store) Generate(ctx context.Context, actor *auth.SessionUser, f Filter)
 		SELECT p.id, p.code, p.name, p.status,
 		       COALESCE(pc.instance_count, 0),
 		       COALESCE(pc.total_cases, 0),
+		       COALESCE(pc.not_applicable, 0),
 		       COALESCE(pc.passed, 0),
 		       COALESCE(pc.failed, 0),
 		       COALESCE(pc.blocked, 0),
@@ -177,12 +181,12 @@ func (s *Store) Generate(ctx context.Context, actor *auth.SessionUser, f Filter)
 		var ps ProjectSummary
 		if err := pRows.Scan(
 			&ps.ProjectID, &ps.ProjectCode, &ps.ProjectName, &ps.Status,
-			&ps.Instances, &ps.TotalCases, &ps.Passed, &ps.Failed,
+			&ps.Instances, &ps.TotalCases, &ps.NotApplicable, &ps.Passed, &ps.Failed,
 			&ps.Blocked, &ps.InProgress, &ps.NotRun, &ps.OpenDefects,
 		); err != nil {
 			return ReportData{}, err
 		}
-		ps.CompletionPct = pct(ps.Passed+ps.Failed+ps.Blocked, ps.TotalCases)
+		ps.CompletionPct = coveragePct(ps.Passed+ps.Failed+ps.Blocked, ps.TotalCases, ps.NotApplicable)
 		out.ProjectSummaries = append(out.ProjectSummaries, ps)
 	}
 	if err := pRows.Err(); err != nil {
@@ -200,7 +204,8 @@ func (s *Store) Generate(ctx context.Context, actor *auth.SessionUser, f Filter)
 			ORDER BY te.test_instance_case_id, te.executed_at DESC, te.id DESC
 		)
 		SELECT ti.id, ti.name, p.name, ti.build_version, ti.environment, ti.status,
-		       COUNT(tic.id),
+		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') <> 'Not applicable'),
+		       COUNT(tic.id) FILTER (WHERE le.status = 'Not applicable'),
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Passed'),
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Failed'),
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Blocked'),
@@ -228,11 +233,11 @@ func (s *Store) Generate(ctx context.Context, actor *auth.SessionUser, f Filter)
 		var is InstanceSummary
 		if err := iRows.Scan(
 			&is.InstanceID, &is.InstanceName, &is.ProjectName, &is.BuildVersion, &is.Environment, &is.Status,
-			&is.TotalCases, &is.Passed, &is.Failed, &is.Blocked, &is.InProgress, &is.NotRun,
+			&is.TotalCases, &is.NotApplicable, &is.Passed, &is.Failed, &is.Blocked, &is.InProgress, &is.NotRun,
 		); err != nil {
 			return ReportData{}, err
 		}
-		is.CompletionPct = pct(is.Passed+is.Failed+is.Blocked, is.TotalCases)
+		is.CompletionPct = coveragePct(is.Passed+is.Failed+is.Blocked, is.TotalCases, is.NotApplicable)
 		out.InstanceSummaries = append(out.InstanceSummaries, is)
 	}
 	if err := iRows.Err(); err != nil {
@@ -289,7 +294,7 @@ func (s *Store) Generate(ctx context.Context, actor *auth.SessionUser, f Filter)
 			ORDER BY te.test_instance_case_id, te.executed_at DESC, te.id DESC
 		)
 		SELECT u.id, u.full_name, u.initials, u.avatar_tone,
-		       COUNT(tic.id) AS assigned,
+		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') <> 'Not applicable') AS assigned,
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') IN ('Passed', 'Failed', 'Blocked')) AS completed,
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Passed') AS passed,
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Failed') AS failed
@@ -326,7 +331,7 @@ func (s *Store) Generate(ctx context.Context, actor *auth.SessionUser, f Filter)
 	// 5. Execution trends over time
 	const trendSQL = `
 		SELECT DATE(te.executed_at) AS exec_day,
-		       COUNT(*) AS total,
+		       COUNT(*) FILTER (WHERE te.status <> 'Not applicable') AS total,
 		       COUNT(*) FILTER (WHERE te.status = 'Passed') AS passed,
 		       COUNT(*) FILTER (WHERE te.status = 'Failed') AS failed,
 		       COUNT(*) FILTER (WHERE te.status = 'Blocked') AS blocked
@@ -372,4 +377,11 @@ func pct(part, total int) int {
 		return 0
 	}
 	return (part * 100) / total
+}
+
+func coveragePct(part, applicable, notApplicable int) int {
+	if applicable == 0 && notApplicable > 0 {
+		return 100
+	}
+	return pct(part, applicable)
 }

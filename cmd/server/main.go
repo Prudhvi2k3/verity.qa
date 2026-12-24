@@ -178,6 +178,7 @@ func newRouter(deps AppDeps) http.Handler {
 		protected.Post("/projects/{id}/update", projectHandler.UpdateProject)
 		protected.Post("/projects/{id}/archive", projectHandler.ArchiveProject)
 		protected.Post("/projects/{id}/restore", projectHandler.RestoreProject)
+		protected.Post("/projects/{id}/delete", projectHandler.DeleteProject)
 		protected.Post("/projects/{id}/members", projectHandler.UpsertMember)
 		protected.Post("/projects/{id}/members/{userID}/remove", projectHandler.RemoveMember)
 		protected.Post("/projects/{id}/test-cases", projectHandler.AddTestCases)

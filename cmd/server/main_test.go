@@ -208,7 +208,24 @@ func (m *memProjectRepo) Restore(_ context.Context, projectID int64, actor *auth
 	m.items[0] = p
 	return p, nil
 }
-
+func (m *memProjectRepo) Delete(_ context.Context, projectID int64, actor *auth.SessionUser) error {
+	_, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
+	if err != nil {
+		return err
+	}
+	if !projects.CanManageProject(actor, role) {
+		return projects.ErrForbidden
+	}
+	for i, p := range m.items {
+		if p.ID == projectID {
+			m.items = append(m.items[:i], m.items[i+1:]...)
+			delete(m.members, projectID)
+			delete(m.testCases, projectID)
+			return nil
+		}
+	}
+	return projects.ErrProjectNotFound
+}
 func (m *memProjectRepo) UpsertMember(_ context.Context, projectID, userID int64, projectRole string, actor *auth.SessionUser) error {
 	_, _, _, role, err := m.GetDetail(context.Background(), projectID, actor)
 	if err != nil {
@@ -301,11 +318,14 @@ func (m *memProjectRepo) RemoveTestCase(_ context.Context, projectID, testCaseID
 }
 
 type memExecutionRepo struct {
-	instances []executions.Instance
-	cases     map[int64][]executions.InstanceCase
-	history   map[int64][]executions.ExecutionRecord
-	evidence  map[int64]executions.EvidenceItem
-	projRepo  *memProjectRepo
+	instances        []executions.Instance
+	cases            map[int64][]executions.InstanceCase
+	history          map[int64][]executions.ExecutionRecord
+	evidence         map[int64]executions.EvidenceItem
+	projRepo         *memProjectRepo
+	searchQuery      string
+	searchCategoryID int64
+	searchAvailable  bool
 }
 
 func (m *memExecutionRepo) List(_ context.Context, _ *auth.SessionUser, _ executions.ListFilter) ([]executions.Instance, error) {
@@ -329,8 +349,13 @@ func (m *memExecutionRepo) GetDetail(_ context.Context, instanceID int64, actor 
 				role = r
 			}
 			items := m.cases[instanceID]
-			dash := executions.InstanceDashboard{TotalCases: len(items)}
+			dash := executions.InstanceDashboard{}
 			for _, c := range items {
+				if c.LatestStatus == "Not applicable" {
+					dash.NotApplicable++
+					continue
+				}
+				dash.TotalCases++
 				switch c.LatestStatus {
 				case "Passed":
 					dash.Passed++
@@ -349,7 +374,10 @@ func (m *memExecutionRepo) GetDetail(_ context.Context, instanceID int64, actor 
 	}
 	return executions.Instance{}, nil, executions.InstanceDashboard{}, "", executions.ErrInstanceNotFound
 }
-func (m *memExecutionRepo) SearchLibraryCases(_ context.Context, _ int64, _ string) ([]executions.LibraryCaseOption, error) {
+func (m *memExecutionRepo) SearchLibraryCases(_ context.Context, _ int64, query string, categoryID int64, availableOnly bool) ([]executions.LibraryCaseOption, error) {
+	m.searchQuery = query
+	m.searchCategoryID = categoryID
+	m.searchAvailable = availableOnly
 	return []executions.LibraryCaseOption{{ID: 1, Code: "TC-2048", Title: "Create workspace", Priority: "High", VersionNumber: 1}}, nil
 }
 func (m *memExecutionRepo) CreateInstance(_ context.Context, in executions.CreateInstanceInput, actor *auth.SessionUser) (executions.Instance, error) {
@@ -876,6 +904,9 @@ func (m *memLibraryRepo) Update(_ context.Context, id int64, in library.UpdateIn
 	}
 	for i, tc := range m.cases {
 		if tc.ID == id {
+			if code := strings.TrimSpace(strings.ToUpper(in.Code)); code != "" {
+				tc.Code = code
+			}
 			nextVer := tc.CurrentVersionNumber + 1
 			tc.CurrentVersionNumber = nextVer
 			tc.Title = in.Title
@@ -1093,6 +1124,13 @@ func TestProjectPermissionsAndCRUD(t *testing.T) {
 	if recAllowed.Code != http.StatusOK {
 		t.Fatalf("expected 200 for project member, got %d", recAllowed.Code)
 	}
+	reqManagerView := httptest.NewRequest(http.MethodGet, "/projects/1", nil)
+	reqManagerView.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recManagerView := httptest.NewRecorder()
+	router.ServeHTTP(recManagerView, reqManagerView)
+	if !strings.Contains(recManagerView.Body.String(), "Delete project") || !strings.Contains(recManagerView.Body.String(), "This cannot be undone.") {
+		t.Fatal("expected project managers to see the confirmed delete option")
+	}
 
 	// QA engineer cannot archive PRJ-001 -> 403.
 	archForm := url.Values{"csrf_token": {"eng-csrf"}}
@@ -1103,6 +1141,14 @@ func TestProjectPermissionsAndCRUD(t *testing.T) {
 	router.ServeHTTP(recArchDenied, reqArchDenied)
 	if recArchDenied.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-manager archive, got %d", recArchDenied.Code)
+	}
+	reqDeleteDenied := httptest.NewRequest(http.MethodPost, "/projects/1/delete", strings.NewReader(archForm.Encode()))
+	reqDeleteDenied.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDeleteDenied.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recDeleteDenied := httptest.NewRecorder()
+	router.ServeHTTP(recDeleteDenied, reqDeleteDenied)
+	if recDeleteDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-manager delete, got %d", recDeleteDenied.Code)
 	}
 
 	// Admin can archive PRJ-001.
@@ -1123,6 +1169,15 @@ func TestProjectPermissionsAndCRUD(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), reqRestOK)
 	if pRepo.items[0].Status != "Active" {
 		t.Fatalf("expected restored project status 'Active', got %q", pRepo.items[0].Status)
+	}
+
+	reqDeleteOK := httptest.NewRequest(http.MethodPost, "/projects/1/delete", strings.NewReader(archAdminForm.Encode()))
+	reqDeleteOK.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDeleteOK.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recDeleteOK := httptest.NewRecorder()
+	router.ServeHTTP(recDeleteOK, reqDeleteOK)
+	if recDeleteOK.Code != http.StatusSeeOther || len(pRepo.items) != 0 {
+		t.Fatalf("expected project to be deleted and redirected, got status %d and %d projects", recDeleteOK.Code, len(pRepo.items))
 	}
 }
 
@@ -1180,6 +1235,7 @@ func TestLibraryCRUDVersioningAndPermissions(t *testing.T) {
 
 	// Admin revises test case -> creates v2 while preserving v1.
 	updateForm := url.Values{
+		"code":            {"TC-2049"},
 		"title":           {"Create workspace (revised)"},
 		"description":     {"Updated description"},
 		"category_id":     {"1"},
@@ -1197,6 +1253,13 @@ func TestLibraryCRUDVersioningAndPermissions(t *testing.T) {
 	router.ServeHTTP(recUpdate, reqUpdate)
 	if recUpdate.Code != http.StatusSeeOther && recUpdate.Code != http.StatusOK {
 		t.Fatalf("expected redirect or 200 after revision, got %d", recUpdate.Code)
+	}
+	reqUpdatedDetail := httptest.NewRequest(http.MethodGet, "/library/1", nil)
+	reqUpdatedDetail.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recUpdatedDetail := httptest.NewRecorder()
+	router.ServeHTTP(recUpdatedDetail, reqUpdatedDetail)
+	if recUpdatedDetail.Code != http.StatusOK || !strings.Contains(recUpdatedDetail.Body.String(), `value="TC-2049"`) {
+		t.Fatalf("expected revised code in the test case detail, got %d", recUpdatedDetail.Code)
 	}
 
 	// Viewing ?version=1 still shows the original v1 title.
@@ -1247,6 +1310,24 @@ func TestExecutionsWorkflowAndPermissions(t *testing.T) {
 	router.ServeHTTP(recInst, reqInst)
 	if recInst.Code != http.StatusSeeOther && recInst.Code != http.StatusOK {
 		t.Fatalf("expected instance creation to succeed, got %d", recInst.Code)
+	}
+
+	// Library case search preserves text, category, and not-already-added filters.
+	reqSearch := httptest.NewRequest(http.MethodGet, "/executions/1/library-search?q=Login&category_id=2&available_only=true", nil)
+	reqSearch.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recSearch := httptest.NewRecorder()
+	router.ServeHTTP(recSearch, reqSearch)
+	if recSearch.Code != http.StatusOK {
+		t.Fatalf("expected filtered library search to succeed, got %d", recSearch.Code)
+	}
+	reqInstanceView := httptest.NewRequest(http.MethodGet, "/executions/1", nil)
+	reqInstanceView.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recInstanceView := httptest.NewRecorder()
+	router.ServeHTTP(recInstanceView, reqInstanceView)
+	if recInstanceView.Code != http.StatusOK ||
+		!strings.Contains(recInstanceView.Body.String(), "All categories") ||
+		!strings.Contains(recInstanceView.Body.String(), "Not in this execution") {
+		t.Fatalf("expected category and availability filters in the add-cases modal, got %d", recInstanceView.Code)
 	}
 
 	// Non-member QA engineer gets 403 on /executions/1.
@@ -1323,6 +1404,23 @@ func TestExecutionsWorkflowAndPermissions(t *testing.T) {
 	router.ServeHTTP(recHist, reqHist)
 	if recHist.Code != http.StatusOK || !strings.Contains(recHist.Body.String(), "In progress") || !strings.Contains(recHist.Body.String(), "Failed") || !strings.Contains(recHist.Body.String(), "error.log") {
 		t.Fatalf("expected execution history with both runs and evidence, got %d", recHist.Code)
+	}
+
+	reqRunPage := httptest.NewRequest(http.MethodGet, "/executions/1/cases/1", nil)
+	reqRunPage.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recRunPage := httptest.NewRecorder()
+	router.ServeHTTP(recRunPage, reqRunPage)
+	if !strings.Contains(recRunPage.Body.String(), `value="Not applicable"`) {
+		t.Fatal("expected Not applicable execution status option")
+	}
+	notApplicableForm := url.Values{"status": {"Not applicable"}, "csrf_token": {"eng-csrf"}}
+	reqNotApplicable := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(notApplicableForm.Encode()))
+	reqNotApplicable.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqNotApplicable.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "eng-tok"})
+	recNotApplicable := httptest.NewRecorder()
+	router.ServeHTTP(recNotApplicable, reqNotApplicable)
+	if recNotApplicable.Code != http.StatusSeeOther && recNotApplicable.Code != http.StatusOK {
+		t.Fatalf("expected Not applicable execution to succeed, got %d", recNotApplicable.Code)
 	}
 
 	// Authorized member can download evidence -> 200 with attachment header.
@@ -1523,6 +1621,12 @@ func TestTraceabilityAndReleaseReadiness(t *testing.T) {
 	releases.EvaluateReadiness(&readyRel)
 	if readyRel.Readiness != "Ready" || readyRel.CompletionPct != 100 {
 		t.Fatalf("expected Ready at 100%%, got %s (%d%%)", readyRel.Readiness, readyRel.CompletionPct)
+	}
+
+	notApplicableRel := releases.Release{InstanceCount: 1, NotApplicable: 2}
+	releases.EvaluateReadiness(&notApplicableRel)
+	if notApplicableRel.Readiness != "Ready" || notApplicableRel.CompletionPct != 100 {
+		t.Fatalf("expected Not applicable cases to be excluded from release completion, got %s (%d%%)", notApplicableRel.Readiness, notApplicableRel.CompletionPct)
 	}
 
 	critDefectRel := releases.Release{InstanceCount: 1, TotalCases: 5, Passed: 5, Defects: releases.DefectCounts{Critical: 1}}

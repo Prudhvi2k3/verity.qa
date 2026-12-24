@@ -247,7 +247,23 @@ func (h *Handler) SearchLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	opts, err := h.repo.SearchLibraryCases(r.Context(), id, q)
+	var categoryID int64
+	if value := r.URL.Query().Get("category_id"); value != "" {
+		categoryID, err = strconv.ParseInt(value, 10, 64)
+		if err != nil || categoryID < 0 {
+			http.Error(w, "Invalid category filter.", http.StatusBadRequest)
+			return
+		}
+	}
+	availableOnly := false
+	if value := r.URL.Query().Get("available_only"); value != "" {
+		availableOnly, err = strconv.ParseBool(value)
+		if err != nil {
+			http.Error(w, "Invalid availability filter.", http.StatusBadRequest)
+			return
+		}
+	}
+	opts, err := h.repo.SearchLibraryCases(r.Context(), id, q, categoryID, availableOnly)
 	if err != nil {
 		http.Error(w, "Failed to search library.", http.StatusInternalServerError)
 		return
@@ -525,7 +541,7 @@ func (h *Handler) renderDetail(w http.ResponseWriter, r *http.Request, actor *au
 		h.handleDetailErr(w, r, actor, id, err)
 		return
 	}
-	opts, _ := h.repo.SearchLibraryCases(r.Context(), id, "")
+	opts, _ := h.repo.SearchLibraryCases(r.Context(), id, "", 0, false)
 	allUsers, _ := h.userRepo.ListActive(r.Context())
 	categories, _ := h.repo.ListCategories(r.Context())
 

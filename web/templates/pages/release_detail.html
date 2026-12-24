@@ -42,7 +42,7 @@
     <div class="d-flex align-items-center justify-content-between mb-2">
       <div>
         <h2 class="v-panel-title">Testing completion</h2>
-        <p class="v-panel-subtitle">{{.Release.InstanceCount}} associated instance(s) · {{.Release.TotalCases}} total test cases</p>
+        <p class="v-panel-subtitle">{{.Release.InstanceCount}} associated instance(s) · {{.Release.TotalCases}} applicable test cases · {{.Release.NotApplicable}} not applicable</p>
       </div>
       <span class="fw-semibold" style="font-size:22px;">{{.Release.CompletionPct}}%</span>
     </div>
@@ -62,7 +62,7 @@
       {{end}}
     </ul>
     {{else if eq .Release.Readiness "Ready"}}
-    <div class="v-notice-pass" style="font-size:11px;">All associated tests passed (100% complete) with zero unresolved Critical or High defects.</div>
+    <div class="v-notice-pass" style="font-size:11px;">All applicable tests passed or were marked not applicable (100% complete) with zero unresolved Critical or High defects.</div>
     {{else}}
     <div class="rounded border p-2" style="font-size:11px;color:var(--muted-foreground);">No blockers detected, but testing is still in progress ({{.Release.NotRun}} not run, {{.Release.InProgress}} in progress).</div>
     {{end}}
@@ -114,6 +114,7 @@
           <th>Failed</th>
           <th>Blocked</th>
           <th>Not run</th>
+          <th>N/A</th>
         </tr>
       </thead>
       <tbody>
@@ -127,9 +128,10 @@
           <td class="v-tone-fail">{{.Failed}}</td>
           <td class="v-tone-blocked">{{.Blocked}}</td>
           <td style="color:var(--muted-foreground);">{{.NotRun}}</td>
+          <td style="color:var(--muted-foreground);">{{.NotApplicable}}</td>
         </tr>
         {{else}}
-        <tr><td colspan="8" class="text-center py-4" style="color:var(--muted-foreground);">No testing instances associated with this release.</td></tr>
+        <tr><td colspan="9" class="text-center py-4" style="color:var(--muted-foreground);">No testing instances associated with this release.</td></tr>
         {{end}}
       </tbody>
     </table>
