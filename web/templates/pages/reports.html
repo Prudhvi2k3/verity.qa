@@ -80,7 +80,8 @@
         <tr>
           <th>Project</th>
           <th>Instances</th>
-          <th>Assigned</th>
+          <th>Applicable</th>
+          <th>N/A</th>
           <th>Passed</th>
           <th>Failed</th>
           <th>Blocked</th>
@@ -95,6 +96,7 @@
           <td><a href="/projects/{{.ProjectID}}" class="fw-semibold">{{.ProjectName}}</a> <span style="font-size:10px;color:var(--muted-foreground);">({{.ProjectCode}})</span></td>
           <td>{{.Instances}}</td>
           <td>{{.TotalCases}}</td>
+          <td>{{.NotApplicable}}</td>
           <td class="v-tone-pass">{{.Passed}}</td>
           <td class="v-tone-fail">{{.Failed}}</td>
           <td class="v-tone-blocked">{{.Blocked}}</td>
@@ -138,7 +140,8 @@
           <th>Project</th>
           <th>Build / Env</th>
           <th>Status</th>
-          <th>Cases</th>
+          <th>Applicable</th>
+          <th>N/A</th>
           <th>P / F / B</th>
           <th>Completion</th>
         </tr>
@@ -151,11 +154,12 @@
           <td style="color:var(--muted-foreground);">{{if .BuildVersion}}{{.BuildVersion}}{{else}}—{{end}} · {{if .Environment}}{{.Environment}}{{else}}—{{end}}</td>
           <td><span class="v-status-badge {{statusClass .Status}}"><span class="v-status-dot"></span>{{.Status}}</span></td>
           <td>{{.TotalCases}}</td>
+          <td>{{.NotApplicable}}</td>
           <td><span class="v-tone-pass">{{.Passed}}</span> / <span class="v-tone-fail">{{.Failed}}</span> / <span class="v-tone-blocked">{{.Blocked}}</span></td>
           <td>{{.CompletionPct}}%</td>
         </tr>
         {{else}}
-        <tr><td colspan="7" class="text-center py-4" style="color:var(--muted-foreground);">No testing instances in scope.</td></tr>
+        <tr><td colspan="8" class="text-center py-4" style="color:var(--muted-foreground);">No testing instances in scope.</td></tr>
         {{end}}
       </tbody>
     </table>

@@ -460,7 +460,7 @@ func BulkImportExecutions(ctx context.Context, pool *pgxpool.Pool, rows [][]stri
 		ProjectCode, InstanceName, Build, Env, TestCaseCode, AssigneeEmail, ExecByEmail, Status, Actual, Notes string
 	}
 	var valid []parsedExec
-	allowedStatus := map[string]bool{"Not run": true, "In progress": true, "Passed": true, "Failed": true, "Blocked": true}
+	allowedStatus := map[string]bool{"Not run": true, "Not applicable": true, "In progress": true, "Passed": true, "Failed": true, "Blocked": true}
 
 	for i := 1; i < len(rows); i++ {
 		row := rows[i]

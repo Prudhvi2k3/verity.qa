@@ -123,6 +123,7 @@ type CreateInput struct {
 
 // UpdateInput holds fields for editing a test case (creates a new immutable version).
 type UpdateInput struct {
+	Code           string
 	Title          string
 	Description    string
 	CategoryID     int64
@@ -532,6 +533,11 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateInput, actor *
 		return TestCase{}, fmt.Errorf("locking test case %d: %w", id, err)
 	}
 
+	previousCode := code
+	if updatedCode := strings.TrimSpace(strings.ToUpper(input.Code)); updatedCode != "" {
+		code = updatedCode
+	}
+
 	nextVer := currentVer + 1
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO test_case_versions (test_case_id, version_number, title, description, preconditions, test_inputs, steps, expected_result, created_by)
@@ -545,16 +551,19 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateInput, actor *
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE test_cases
-		SET category_id = $1, module = $2, priority = $3, status = $4,
-		    current_version_number = $5, updated_by = $6, updated_at = NOW()
-		WHERE id = $7
-	`, input.CategoryID, strings.TrimSpace(input.Module), input.Priority, input.Status, nextVer, actor.ID, id); err != nil {
+		SET code = $1, category_id = $2, module = $3, priority = $4, status = $5,
+		    current_version_number = $6, updated_by = $7, updated_at = NOW()
+		WHERE id = $8
+	`, code, input.CategoryID, strings.TrimSpace(input.Module), input.Priority, input.Status, nextVer, actor.ID, id); err != nil {
+		if isUniqueViolation(err) {
+			return TestCase{}, ErrDuplicateCode
+		}
 		return TestCase{}, fmt.Errorf("updating test case %d: %w", id, err)
 	}
 
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO audit_logs (actor_id, entity_type, entity_id, action, summary) VALUES ($1, 'test_case', $2, 'revised', $3)`,
-		actor.ID, id, fmt.Sprintf("Revised %s to v%d (%s)", code, nextVer, input.Status),
+		actor.ID, id, fmt.Sprintf("Revised %s to %s v%d (%s)", previousCode, code, nextVer, input.Status),
 	); err != nil {
 		return TestCase{}, fmt.Errorf("recording test case revision audit log: %w", err)
 	}

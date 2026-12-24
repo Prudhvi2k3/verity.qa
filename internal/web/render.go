@@ -286,7 +286,7 @@ func statusBadgeClass(status string) string {
 		return "v-badge-blocked"
 	case "In progress", "Ready to retest", "In review":
 		return "v-badge-progress"
-	case "Not run", "Not started", "Draft", "On hold", "Completed", "Archived", "Inactive", "Deprecated":
+	case "Not run", "Not applicable", "Not started", "Draft", "On hold", "Completed", "Archived", "Inactive", "Deprecated":
 		return "v-badge-neutral"
 	default:
 		return "v-badge-neutral"

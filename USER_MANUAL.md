@@ -50,7 +50,7 @@ The Overview page provides a live snapshot of your QA operations:
 The Test Case Library stores reusable, versioned test cases shared across projects:
 - **Search & Filter:** Search by test case code (`TC-XXXX`), title, or module; filter by category (including Unit, Integration, Functional, Regression, Security, Performance, UI/UX, etc.), priority, or status (`Active`, `Draft`, `Archived`).
 - **Create & Edit:** Click **New test case** to define preconditions, test inputs, ordered test steps, and expected results.
-- **Automatic Versioning:** Editing an existing test case creates a new immutable version (`v2`, `v3`, ...). Previous versions remain preserved so historical testing instances and execution records are never altered.
+- **Automatic Versioning:** Editing an existing test case creates a new immutable version (`v2`, `v3`, ...). You can also change its optional code; leave the code blank to keep the current one. Previous specification versions remain preserved so historical testing instances and execution records are never altered.
 - **Archive:** Archiving hides a test case from future selections without deleting past execution history.
 
 ---
@@ -61,11 +61,11 @@ A **Testing Instance** represents a concrete test run for a project (for example
 
 1. **Create an Instance:** Click **New testing instance**, choose the project, enter the cycle name, build version, environment, owner, and optional target date.
    - All test cases assigned to the chosen project are automatically populated into the instance in the **`Not run`** state.
-2. **Manage Instance Cases:** Inside the instance (`/executions/{id}`), you can assign cases to QA engineers, add extra library test cases if needed, or remove unexecuted cases.
+2. **Manage Instance Cases:** Inside the instance (`/executions/{id}`), you can assign cases to QA engineers, add extra library test cases if needed, or remove unexecuted cases. The add-cases picker can filter by category and show only cases not already in that instance.
 3. **Lifecycle Transitions:** Move an instance through **Start**, **Pause**, **Complete**, or **Reopen**.
 4. **Execute a Test Case:** Click a test case row to open the execution view (`/executions/{id}/cases/{caseItemID}`):
    - Review preconditions, test inputs, ordered steps, and expected result.
-   - Select the status: **Not run**, **In progress**, **Passed**, **Failed**, or **Blocked**.
+   - Select the status: **Not run**, **Not applicable**, **In progress**, **Passed**, **Failed**, or **Blocked**. **Not applicable** cases are excluded from completion and coverage totals.
    - Enter **Actual result** and **Execution notes**.
    - Optionally attach **Evidence** (screenshots, images, PDFs, logs).
    - Click **Record execution**. Re-running a test creates a new execution record while preserving all previous attempts in the execution history.
@@ -92,7 +92,7 @@ A **Testing Instance** represents a concrete test run for a project (for example
 ## 8. Release Readiness (`/releases`)
 
 - **Create a Release Assessment:** Define a release name/version, project, target date, and description, and associate one or more testing instances.
-- **Readiness Rules:** Verity QA computes testing completion (`Passed`, `Failed`, `Blocked`, `Not run`) and unresolved defects by severity to classify each release transparently (`Ready`, `At Risk`, or `Blocked`—for example, open Critical defects or failed tests block readiness).
+- **Readiness Rules:** Verity QA computes testing completion (`Passed`, `Failed`, `Blocked`, `Not run`) and unresolved defects by severity to classify each release transparently (`Ready`, `At Risk`, or `Blocked`—for example, open Critical defects or failed tests block readiness). **Not applicable** executions are excluded from completion totals.
 
 ---
 

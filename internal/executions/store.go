@@ -15,48 +15,49 @@ import (
 )
 
 var (
-	ErrInstanceNotFound    = errors.New("testing instance not found")
-	ErrCaseItemNotFound    = errors.New("assigned test case not found in this instance")
-	ErrEvidenceNotFound    = errors.New("evidence attachment not found")
-	ErrForbidden           = errors.New("you do not have permission for this action")
-	ErrAlreadyExecuted     = errors.New("cannot remove a test case that already has execution records")
-	ErrInvalidStatus       = errors.New("invalid status")
-	ErrInvalidTransition   = errors.New("invalid instance status transition")
+	ErrInstanceNotFound  = errors.New("testing instance not found")
+	ErrCaseItemNotFound  = errors.New("assigned test case not found in this instance")
+	ErrEvidenceNotFound  = errors.New("evidence attachment not found")
+	ErrForbidden         = errors.New("you do not have permission for this action")
+	ErrAlreadyExecuted   = errors.New("cannot remove a test case that already has execution records")
+	ErrInvalidStatus     = errors.New("invalid status")
+	ErrInvalidTransition = errors.New("invalid instance status transition")
 )
 
 var (
 	ValidInstanceStatuses = []string{"Not started", "In progress", "Paused", "Completed", "Blocked"}
-	ValidExecutionStatus  = []string{"Not run", "In progress", "Passed", "Failed", "Blocked"}
+	ValidExecutionStatus  = []string{"Not run", "Not applicable", "In progress", "Passed", "Failed", "Blocked"}
 )
 
 // Instance represents a project testing cycle/instance.
 type Instance struct {
-	ID            int64
-	ProjectID     int64
-	ProjectCode   string
-	ProjectName   string
-	Name          string
-	Description   string
-	BuildVersion  string
-	Environment   string
-	CycleLabel    string
-	OwnerID       int64
-	OwnerName     string
-	OwnerInitials string
-	OwnerTone     string
-	Status        string
-	TargetDate    *time.Time
-	StartedAt     *time.Time
-	CompletedAt   *time.Time
-	TotalCases    int
-	PassedCount   int
-	FailedCount   int
-	BlockedCount  int
-	InProgCount   int
-	NotRunCount   int
-	CompletionPct int
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID                 int64
+	ProjectID          int64
+	ProjectCode        string
+	ProjectName        string
+	Name               string
+	Description        string
+	BuildVersion       string
+	Environment        string
+	CycleLabel         string
+	OwnerID            int64
+	OwnerName          string
+	OwnerInitials      string
+	OwnerTone          string
+	Status             string
+	TargetDate         *time.Time
+	StartedAt          *time.Time
+	CompletedAt        *time.Time
+	TotalCases         int
+	PassedCount        int
+	FailedCount        int
+	BlockedCount       int
+	InProgCount        int
+	NotRunCount        int
+	NotApplicableCount int
+	CompletionPct      int
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // InstanceCase represents a reusable test case pinned to a specific version inside an instance.
@@ -141,6 +142,7 @@ type InstanceDashboard struct {
 	Blocked       int
 	InProgress    int
 	NotRun        int
+	NotApplicable int
 	CompletionPct int
 	ByPriority    []PriorityStat
 	Workloads     []EngineerWorkload
@@ -216,7 +218,7 @@ type Repository interface {
 	List(ctx context.Context, actor *auth.SessionUser, f ListFilter) ([]Instance, error)
 	ListCategories(ctx context.Context) ([]CategoryOption, error)
 	GetDetail(ctx context.Context, instanceID int64, actor *auth.SessionUser) (Instance, []InstanceCase, InstanceDashboard, string, error)
-	SearchLibraryCases(ctx context.Context, instanceID int64, query string) ([]LibraryCaseOption, error)
+	SearchLibraryCases(ctx context.Context, instanceID int64, query string, categoryID int64, availableOnly bool) ([]LibraryCaseOption, error)
 	CreateInstance(ctx context.Context, in CreateInstanceInput, actor *auth.SessionUser) (Instance, error)
 	UpdateInstance(ctx context.Context, instanceID int64, in UpdateInstanceInput, actor *auth.SessionUser) (Instance, error)
 	TransitionStatus(ctx context.Context, instanceID int64, action string, actor *auth.SessionUser) (Instance, error)
@@ -299,12 +301,13 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, f ListFilter)
 		),
 		inst_counts AS (
 			SELECT tic.testing_instance_id,
-			       COUNT(*) AS total_cases,
+			       COUNT(*) FILTER (WHERE COALESCE(le.status, 'Not run') <> 'Not applicable') AS total_cases,
 			       COUNT(*) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Passed') AS passed_count,
 			       COUNT(*) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Failed') AS failed_count,
 			       COUNT(*) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Blocked') AS blocked_count,
 			       COUNT(*) FILTER (WHERE COALESCE(le.status, 'Not run') = 'In progress') AS in_prog_count,
-			       COUNT(*) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Not run') AS not_run_count
+			       COUNT(*) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Not run') AS not_run_count,
+			       COUNT(*) FILTER (WHERE le.status = 'Not applicable') AS not_applicable_count
 			FROM test_instance_cases tic
 			LEFT JOIN latest_exec le ON le.test_instance_case_id = tic.id
 			GROUP BY tic.testing_instance_id
@@ -319,6 +322,7 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, f ListFilter)
 		       COALESCE(ic.blocked_count, 0),
 		       COALESCE(ic.in_prog_count, 0),
 		       COALESCE(ic.not_run_count, 0),
+		       COALESCE(ic.not_applicable_count, 0),
 		       ti.created_at, ti.updated_at
 		FROM testing_instances ti
 		JOIN projects p ON p.id = ti.project_id
@@ -356,11 +360,11 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, f ListFilter)
 			&inst.OwnerID, &inst.OwnerName, &inst.OwnerInitials, &inst.OwnerTone,
 			&inst.Status, &inst.TargetDate, &inst.StartedAt, &inst.CompletedAt,
 			&inst.TotalCases, &inst.PassedCount, &inst.FailedCount, &inst.BlockedCount,
-			&inst.InProgCount, &inst.NotRunCount, &inst.CreatedAt, &inst.UpdatedAt,
+			&inst.InProgCount, &inst.NotRunCount, &inst.NotApplicableCount, &inst.CreatedAt, &inst.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning testing instance: %w", err)
 		}
-		inst.CompletionPct = computeCompletionPct(inst.TotalCases, inst.PassedCount, inst.FailedCount, inst.BlockedCount)
+		inst.CompletionPct = computeCompletionPct(inst.TotalCases, inst.NotApplicableCount, inst.PassedCount, inst.FailedCount, inst.BlockedCount)
 		list = append(list, inst)
 	}
 	return list, rows.Err()
@@ -430,6 +434,11 @@ func (s *Store) GetDetail(ctx context.Context, instanceID int64, actor *auth.Ses
 		_ = json.Unmarshal(stepsRaw, &c.Steps)
 		cases = append(cases, c)
 
+		if c.LatestStatus == "Not applicable" {
+			dash.NotApplicable++
+			continue
+		}
+
 		dash.TotalCases++
 		priorityCounts[c.Priority]++
 		switch c.LatestStatus {
@@ -473,7 +482,7 @@ func (s *Store) GetDetail(ctx context.Context, instanceID int64, actor *auth.Ses
 		return Instance{}, nil, InstanceDashboard{}, "", err
 	}
 
-	dash.CompletionPct = computeCompletionPct(dash.TotalCases, dash.Passed, dash.Failed, dash.Blocked)
+	dash.CompletionPct = computeCompletionPct(dash.TotalCases, dash.NotApplicable, dash.Passed, dash.Failed, dash.Blocked)
 	for _, p := range []string{"Critical", "High", "Medium", "Low"} {
 		dash.ByPriority = append(dash.ByPriority, PriorityStat{Priority: p, Count: priorityCounts[p]})
 	}
@@ -487,13 +496,14 @@ func (s *Store) GetDetail(ctx context.Context, instanceID int64, actor *auth.Ses
 	inst.BlockedCount = dash.Blocked
 	inst.InProgCount = dash.InProgress
 	inst.NotRunCount = dash.NotRun
+	inst.NotApplicableCount = dash.NotApplicable
 	inst.CompletionPct = dash.CompletionPct
 
 	return inst, cases, dash, role, nil
 }
 
 // SearchLibraryCases returns reusable non-archived test cases for selection, marking cases already in the instance.
-func (s *Store) SearchLibraryCases(ctx context.Context, instanceID int64, query string) ([]LibraryCaseOption, error) {
+func (s *Store) SearchLibraryCases(ctx context.Context, instanceID int64, query string, categoryID int64, availableOnly bool) ([]LibraryCaseOption, error) {
 	const sql = `
 		SELECT tc.id, tc.code, v.title, cat.name, tc.priority, tc.current_version_number,
 		       EXISTS (
@@ -507,10 +517,15 @@ func (s *Store) SearchLibraryCases(ctx context.Context, instanceID int64, query 
 		  AND ($2 = '' OR LOWER(tc.code) LIKE '%' || LOWER($2) || '%'
 		               OR LOWER(v.title) LIKE '%' || LOWER($2) || '%'
 		               OR LOWER(tc.module) LIKE '%' || LOWER($2) || '%')
+		  AND ($3 = 0 OR tc.category_id = $3)
+		  AND (NOT $4 OR NOT EXISTS (
+		           SELECT 1 FROM test_instance_cases tic
+		           WHERE tic.testing_instance_id = $1 AND tic.test_case_id = tc.id
+		       ))
 		ORDER BY already_added ASC, tc.code ASC
 		LIMIT 40
 	`
-	rows, err := s.pool.Query(ctx, sql, instanceID, strings.TrimSpace(query))
+	rows, err := s.pool.Query(ctx, sql, instanceID, strings.TrimSpace(query), categoryID, availableOnly)
 	if err != nil {
 		return nil, fmt.Errorf("searching library cases: %w", err)
 	}
@@ -1128,8 +1143,11 @@ func (s *Store) resolveProjectRole(ctx context.Context, projectID int64, actor *
 	return role, nil
 }
 
-func computeCompletionPct(total, passed, failed, blocked int) int {
+func computeCompletionPct(total, notApplicable, passed, failed, blocked int) int {
 	if total <= 0 {
+		if notApplicable > 0 {
+			return 100
+		}
 		return 0
 	}
 	completed := passed + failed + blocked

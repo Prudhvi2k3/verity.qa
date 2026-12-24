@@ -7,7 +7,7 @@ Verity QA is a modular monolith QA Management System built with **Go**, **Chi**,
 - **Backend:** Go (`verity-qa`), [Chi](https://github.com/go-chi/chi) v5 router
 - **Frontend:** Go `html/template`, HTMX 2.0.4 (local), Bootstrap 5.3.3 (local), `verity.css`, inline SVG icons (zero CDN dependencies)
 - **Database:** PostgreSQL via `github.com/jackc/pgx/v5/pgxpool`
-- **Migrations:** `github.com/golang-migrate/v4` (`db/migrations/`, versions `000001`–`000007`)
+- **Migrations:** `github.com/golang-migrate/v4` (`db/migrations/`, versions `000001`–`000008`)
 - **Spreadsheets:** `github.com/xuri/excelize/v2` (12-sheet QA workbook import/export + bulk CSV/XLSX import)
 - **Security:** Argon2id password hashing, HTTP-only server-side session cookies, CSRF tokens on state-changing requests, server-side RBAC, formula-injection sanitization on spreadsheet exports, and path-traversal-safe local evidence storage.
 
@@ -20,7 +20,7 @@ application/
 │   ├── create-admin/          # CLI utility to create an administrator account
 │   ├── migrate/               # Database migration CLI (up / down / version)
 │   └── server/                # HTTP server entry point & integration tests
-├── db/migrations/             # Versioned SQL migrations (000001–000007)
+├── db/migrations/             # Versioned SQL migrations (000001–000008)
 ├── internal/
 │   ├── auth/                  # Sessions, Argon2id hashing, CSRF, auth middleware
 │   ├── db/                    # PostgreSQL pool configuration & .env loader
@@ -129,7 +129,7 @@ Evidence uploads and PostgreSQL data are stored in named volumes and survive con
 
 1. **Test Case Library (`/library`):** Maintain reusable, versioned test cases across categories (Functional, Unit, Integration, Regression, Security, Performance, UI/UX, etc.).
 2. **Project Suite (`/projects/{id}`):** Select test cases from the Test Case Library for a project (`project_test_cases`).
-3. **Testing Instances (`/executions`):** Every time a new testing instance is created for a project, all non-archived test cases assigned to that project are automatically added to the new instance in the plain **`Not run`** state (pinned to their current library version), ready for QA engineers to execute and mark (`Passed`, `Failed`, `Blocked`, `In progress`).
+3. **Testing Instances (`/executions`):** Every time a new testing instance is created for a project, all non-archived test cases assigned to that project are automatically added to the new instance in the plain **`Not run`** state (pinned to their current library version), ready for QA engineers to execute and mark (`Passed`, `Failed`, `Blocked`, `In progress`, or `Not applicable`).
 
 ## Testing & Verification
 

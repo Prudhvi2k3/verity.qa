@@ -31,17 +31,18 @@ type DefectCounts struct {
 
 // AssociatedInstance summarizes a testing instance linked to a release.
 type AssociatedInstance struct {
-	ID           int64
-	Name         string
-	BuildVersion string
-	Environment  string
-	Status       string
-	TotalCases   int
-	Passed       int
-	Failed       int
-	Blocked      int
-	InProgress   int
-	NotRun       int
+	ID            int64
+	Name          string
+	BuildVersion  string
+	Environment   string
+	Status        string
+	TotalCases    int
+	NotApplicable int
+	Passed        int
+	Failed        int
+	Blocked       int
+	InProgress    int
+	NotRun        int
 }
 
 // Release represents a release assessment with dynamically computed readiness metrics.
@@ -55,6 +56,7 @@ type Release struct {
 	Description   string
 	TargetDate    *time.Time
 	TotalCases    int
+	NotApplicable int
 	Passed        int
 	Failed        int
 	Blocked       int
@@ -122,12 +124,14 @@ func EvaluateReadiness(r *Release) {
 	if r.TotalCases > 0 {
 		completed := r.Passed + r.Failed + r.Blocked
 		r.CompletionPct = (completed * 100) / r.TotalCases
+	} else if r.NotApplicable > 0 {
+		r.CompletionPct = 100
 	}
 
 	var blockers []string
 	if r.InstanceCount == 0 {
 		blockers = append(blockers, "No testing instances are associated with this release.")
-	} else if r.TotalCases == 0 {
+	} else if r.TotalCases == 0 && r.NotApplicable == 0 {
 		blockers = append(blockers, "Associated testing instances have 0 assigned test cases.")
 	}
 	if r.Failed > 0 {
@@ -172,7 +176,8 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, projectID int
 		rel_exec AS (
 			SELECT rti.release_id,
 			       COUNT(DISTINCT rti.testing_instance_id) AS instance_count,
-			       COUNT(tic.id) AS total_cases,
+			       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') <> 'Not applicable') AS total_cases,
+			       COUNT(tic.id) FILTER (WHERE le.status = 'Not applicable') AS not_applicable,
 			       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Passed') AS passed,
 			       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Failed') AS failed,
 			       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Blocked') AS blocked,
@@ -195,7 +200,7 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, projectID int
 		)
 		SELECT rel.id, rel.project_id, p.code, p.name, rel.version, rel.title, rel.description, rel.target_date,
 		       COALESCE(re.instance_count, 0),
-		       COALESCE(re.total_cases, 0), COALESCE(re.passed, 0), COALESCE(re.failed, 0),
+		       COALESCE(re.total_cases, 0), COALESCE(re.not_applicable, 0), COALESCE(re.passed, 0), COALESCE(re.failed, 0),
 		       COALESCE(re.blocked, 0), COALESCE(re.in_prog, 0), COALESCE(re.not_run, 0),
 		       COALESCE(pd.crit, 0), COALESCE(pd.high, 0), COALESCE(pd.med, 0), COALESCE(pd.low, 0), COALESCE(pd.total_open, 0),
 		       rel.created_at, rel.updated_at
@@ -222,7 +227,7 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, projectID int
 		if err := rows.Scan(
 			&r.ID, &r.ProjectID, &r.ProjectCode, &r.ProjectName, &r.Version, &r.Title, &r.Description, &r.TargetDate,
 			&r.InstanceCount,
-			&r.TotalCases, &r.Passed, &r.Failed, &r.Blocked, &r.InProgress, &r.NotRun,
+			&r.TotalCases, &r.NotApplicable, &r.Passed, &r.Failed, &r.Blocked, &r.InProgress, &r.NotRun,
 			&r.Defects.Critical, &r.Defects.High, &r.Defects.Medium, &r.Defects.Low, &r.Defects.Total,
 			&r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
@@ -268,7 +273,8 @@ func (s *Store) GetDetail(ctx context.Context, id int64, actor *auth.SessionUser
 			ORDER BY te.test_instance_case_id, te.executed_at DESC, te.id DESC
 		)
 		SELECT ti.id, ti.name, ti.build_version, ti.environment, ti.status,
-		       COUNT(tic.id),
+		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') <> 'Not applicable'),
+		       COUNT(tic.id) FILTER (WHERE le.status = 'Not applicable'),
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Passed'),
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Failed'),
 		       COUNT(tic.id) FILTER (WHERE COALESCE(le.status, 'Not run') = 'Blocked'),
@@ -293,13 +299,14 @@ func (s *Store) GetDetail(ctx context.Context, id int64, actor *auth.SessionUser
 		var ai AssociatedInstance
 		if err := rows.Scan(
 			&ai.ID, &ai.Name, &ai.BuildVersion, &ai.Environment, &ai.Status,
-			&ai.TotalCases, &ai.Passed, &ai.Failed, &ai.Blocked, &ai.InProgress, &ai.NotRun,
+			&ai.TotalCases, &ai.NotApplicable, &ai.Passed, &ai.Failed, &ai.Blocked, &ai.InProgress, &ai.NotRun,
 		); err != nil {
 			return Release{}, nil, "", err
 		}
 		insts = append(insts, ai)
 		r.InstanceCount++
 		r.TotalCases += ai.TotalCases
+		r.NotApplicable += ai.NotApplicable
 		r.Passed += ai.Passed
 		r.Failed += ai.Failed
 		r.Blocked += ai.Blocked

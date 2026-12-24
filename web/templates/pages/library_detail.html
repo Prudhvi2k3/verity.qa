@@ -163,6 +163,11 @@
         <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
         <div class="modal-body d-flex flex-column gap-3">
           <div>
+            <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Code (optional)</label>
+            <input name="code" value="{{.TestCase.Code}}" placeholder="Leave blank to keep {{.TestCase.Code}}" class="form-control form-control-sm" style="height:36px;" />
+            <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Leave blank to keep the current code. Codes are unique.</p>
+          </div>
+          <div>
             <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Title</label>
             <input name="title" required value="{{.TestCase.Title}}" class="form-control form-control-sm" style="height:36px;" />
           </div>

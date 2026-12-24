@@ -39,7 +39,7 @@ type Requirement struct {
 	Status        string
 	LinkedCount   int
 	CoverageLabel string // Covered, Uncovered
-	LatestStatus  string // Passed, Failed, Blocked, In progress, Not run
+	LatestStatus  string // Passed, Failed, Blocked, In progress, Not run, Not applicable
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -147,7 +147,11 @@ func (s *Store) List(ctx context.Context, actor *auth.SessionUser, f Filter) ([]
 			           WHEN BOOL_OR(lce.status = 'Failed') THEN 'Failed'
 			           WHEN BOOL_OR(lce.status = 'Blocked') THEN 'Blocked'
 			           WHEN BOOL_OR(lce.status = 'In progress') THEN 'In progress'
-			           WHEN BOOL_AND(lce.status = 'Passed') AND COUNT(lce.test_case_id) > 0 THEN 'Passed'
+			           WHEN BOOL_AND(lce.status = 'Passed') FILTER (
+			               WHERE COALESCE(lce.status, 'Not run') <> 'Not applicable'
+			           ) AND COUNT(lce.test_case_id) FILTER (
+			               WHERE COALESCE(lce.status, 'Not run') <> 'Not applicable'
+			           ) > 0 THEN 'Passed'
 			           ELSE 'Not run'
 			       END AS latest_status
 			FROM requirement_test_cases rtc

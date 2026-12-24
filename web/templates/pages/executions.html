@@ -184,7 +184,7 @@
           <td style="min-width:120px;">
             <div class="d-flex align-items-center justify-content-between mb-1" style="font-size:10px;color:var(--muted-foreground);">
               <span>{{.CompletionPct}}%</span>
-              <span>{{.TotalCases}} cases</span>
+              <span>{{.TotalCases}} applicable</span>
             </div>
             <div class="v-progress-track"><div class="v-progress-fill" style="width:{{.CompletionPct}}%;"></div></div>
           </td>
@@ -192,7 +192,8 @@
             <span class="v-tone-pass">{{.PassedCount}}P</span> ·
             <span class="v-tone-fail">{{.FailedCount}}F</span> ·
             <span class="v-tone-blocked">{{.BlockedCount}}B</span> ·
-            <span style="color:var(--muted-foreground);">{{.NotRunCount}}N</span>
+            <span style="color:var(--muted-foreground);">{{.NotRunCount}}N</span> ·
+            <span style="color:var(--muted-foreground);">{{.NotApplicableCount}}NA</span>
           </td>
           <td>
             <div class="d-inline-flex align-items-center gap-1">

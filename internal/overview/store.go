@@ -180,7 +180,7 @@ func (s *Store) LoadDashboard(ctx context.Context, actor *auth.SessionUser) (Das
 		),
 		agg AS (
 			SELECT DATE(te.executed_at) AS d,
-			       COUNT(*) AS total,
+			       COUNT(*) FILTER (WHERE te.status <> 'Not applicable') AS total,
 			       COUNT(*) FILTER (WHERE te.status = 'Passed') AS passed,
 			       COUNT(*) FILTER (WHERE te.status = 'Failed') AS failed,
 			       COUNT(*) FILTER (WHERE te.status = 'Blocked') AS blocked
