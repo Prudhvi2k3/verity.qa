@@ -35,6 +35,8 @@
   --status-progress-soft: oklch(0.96 0.035 255);
   --status-neutral: oklch(0.5 0.025 260);
   --status-neutral-soft: oklch(0.96 0.01 260);
+  --status-na: oklch(0.52 0.14 300);
+  --status-na-soft: oklch(0.96 0.035 300);
 
   /* Bootstrap 5 overrides */
   --bs-body-bg: var(--background);
@@ -761,6 +763,14 @@ a {
 .v-badge-blocked { background-color: var(--status-blocked-soft); color: var(--status-blocked); }
 .v-badge-progress { background-color: var(--status-progress-soft); color: var(--status-progress); }
 .v-badge-neutral { background-color: var(--status-neutral-soft); color: var(--status-neutral); }
+.v-badge-na { background-color: var(--status-na-soft); color: var(--status-na); }
+
+select[data-execution-status] option.v-badge-pass { background-color: var(--status-pass-soft); color: var(--status-pass); }
+select[data-execution-status] option.v-badge-fail { background-color: var(--status-fail-soft); color: var(--status-fail); }
+select[data-execution-status] option.v-badge-blocked { background-color: var(--status-blocked-soft); color: var(--status-blocked); }
+select[data-execution-status] option.v-badge-progress { background-color: var(--status-progress-soft); color: var(--status-progress); }
+select[data-execution-status] option.v-badge-neutral { background-color: var(--status-neutral-soft); color: var(--status-neutral); }
+select[data-execution-status] option.v-badge-na { background-color: var(--status-na-soft); color: var(--status-na); }
 
 /* Avatars */
 .v-avatar {

@@ -138,9 +138,9 @@
       <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
       <div>
         <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Execution status <span class="text-danger">*</span></label>
-        <select name="status" required class="form-select form-select-sm" style="height:36px;">
+        <select name="status" required data-execution-status class="form-select form-select-sm {{statusClass .CaseItem.LatestStatus}}" style="height:36px;">
           {{range .ExecStatues}}
-          <option value="{{.}}" {{if eq . $.CaseItem.LatestStatus}}selected{{end}}>{{.}}</option>
+          <option value="{{.}}" class="{{statusClass .}}" {{if eq . $.CaseItem.LatestStatus}}selected{{end}}>{{.}}</option>
           {{end}}
         </select>
       </div>
@@ -154,7 +154,8 @@
       </div>
       <div>
         <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Attach evidence (optional, multiple files, max 50 MB each)</label>
-        <input name="evidence" type="file" multiple accept="image/*,video/*,.png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.ogg,.m4v,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
+        <input name="evidence" type="file" multiple data-evidence-paste accept="image/*,video/*,.png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.ogg,.m4v,.pdf,.txt,.log,.csv,.json,.md" class="form-control form-control-sm" />
+        <p data-evidence-paste-status class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Tip: paste a screenshot with Ctrl+V while focused in this form.</p>
         <p class="mt-1 mb-0" style="font-size:10px;color:var(--muted-foreground);">Allowed: Images, Videos (MP4, WebM, MOV, OGG), PDF, TXT, LOG, CSV, JSON, MD</p>
       </div>
       <button type="submit" class="v-btn-primary-sm justify-content-center" style="height:36px;">

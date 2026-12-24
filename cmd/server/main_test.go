@@ -1480,6 +1480,10 @@ func TestExecutionsWorkflowAndPermissions(t *testing.T) {
 	if !strings.Contains(recRunPage.Body.String(), `value="Not applicable"`) {
 		t.Fatal("expected Not applicable execution status option")
 	}
+	if !strings.Contains(recRunPage.Body.String(), `value="Not run" class="v-badge-neutral"`) ||
+		!strings.Contains(recRunPage.Body.String(), `value="Not applicable" class="v-badge-na"`) {
+		t.Fatal("expected distinct color classes for Not run and Not applicable statuses")
+	}
 	notApplicableForm := url.Values{"status": {"Not applicable"}, "actual_result": {"Feature disabled in this build"}, "csrf_token": {"eng-csrf"}}
 	reqNotApplicable := httptest.NewRequest(http.MethodPost, "/executions/1/cases/1/run", strings.NewReader(notApplicableForm.Encode()))
 	reqNotApplicable.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1949,21 +1953,21 @@ func TestCategoryDeleteMigrateAndDefectLibraryCreation(t *testing.T) {
 		t.Fatalf("expected 200 deleting+migrating category, got %d", recDelCat.Code)
 	}
 
-	// 2. Defect without test_case_id AND without new_test_case_title is rejected (422).
-	badDef := url.Values{
+	// 2. A defect can be reported without linking a test case.
+	standaloneDef := url.Values{
 		"csrf_token": {"admin-csrf"},
 		"project_id": {"1"},
-		"title":      {"Missing link bug"},
+		"title":      {"Standalone defect"},
 		"severity":   {"Medium"},
 		"priority":   {"P2"},
 	}
-	reqBadDef := httptest.NewRequest(http.MethodPost, "/defects", strings.NewReader(badDef.Encode()))
-	reqBadDef.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reqBadDef.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
-	recBadDef := httptest.NewRecorder()
-	router.ServeHTTP(recBadDef, reqBadDef)
-	if recBadDef.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 when defect has no test case and no new title, got %d", recBadDef.Code)
+	reqStandaloneDef := httptest.NewRequest(http.MethodPost, "/defects", strings.NewReader(standaloneDef.Encode()))
+	reqStandaloneDef.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqStandaloneDef.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
+	recStandaloneDef := httptest.NewRecorder()
+	router.ServeHTTP(recStandaloneDef, reqStandaloneDef)
+	if recStandaloneDef.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 creating defect without test case, got %d", recStandaloneDef.Code)
 	}
 
 	// 3. Defect with new_test_case_title creates a library test case and links it.
@@ -2076,5 +2080,10 @@ func TestBasePathVeritySlug(t *testing.T) {
 	}
 	if strings.Contains(body, "Quality operations workspace") || strings.Contains(body, "Review assessments") {
 		t.Fatalf("expected removed sidebar items to be absent")
+	}
+
+	previewHTML := rewriteHTMLBasePath(`<button data-url="/executions/evidence/4">`, "/verity")
+	if !strings.Contains(previewHTML, `data-url="/verity/executions/evidence/4"`) {
+		t.Fatalf("expected evidence preview URL to include the base path, got %q", previewHTML)
 	}
 }

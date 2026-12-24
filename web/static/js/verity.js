@@ -9,6 +9,80 @@
     }
   });
 
+  document.addEventListener("change", function (event) {
+    var select = event.target;
+    if (!(select instanceof HTMLSelectElement) || !select.matches("[data-execution-status]")) return;
+
+    var classes = {
+      "Not run": "v-badge-neutral",
+      "Not applicable": "v-badge-na",
+      "In progress": "v-badge-progress",
+      "Passed": "v-badge-pass",
+      "Failed": "v-badge-fail",
+      "Blocked": "v-badge-blocked"
+    };
+    ["v-badge-neutral", "v-badge-na", "v-badge-progress", "v-badge-pass", "v-badge-fail", "v-badge-blocked"].forEach(function (className) {
+      select.classList.remove(className);
+    });
+    if (classes[select.value]) select.classList.add(classes[select.value]);
+  });
+
+  // Attach pasted clipboard images to the evidence input in the current form.
+  document.addEventListener("paste", function (event) {
+    var target = event.target;
+    var form = target instanceof Element ? target.closest("form") : null;
+    if (!form || !event.clipboardData || !event.clipboardData.items) return;
+
+    var input = form.querySelector('input[type="file"][name="evidence"][data-evidence-paste]');
+    if (!input) return;
+
+    var extensions = {
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/gif": "gif",
+      "image/webp": "webp"
+    };
+    var files = [];
+    Array.prototype.forEach.call(event.clipboardData.items, function (item) {
+      var type = (item.type || "").toLowerCase();
+      if (item.kind !== "file" || type.indexOf("image/") !== 0) return;
+      var extension = extensions[type];
+      var blob = item.getAsFile();
+      if (!blob || !extension) return;
+      files.push(new File([blob], "clipboard-image-" + Date.now() + "." + extension, { type: type }));
+    });
+    var status = form.querySelector("[data-evidence-paste-status]");
+    var unsupportedImage = Array.prototype.some.call(event.clipboardData.items, function (item) {
+      var type = (item.type || "").toLowerCase();
+      return item.kind === "file" && type.indexOf("image/") === 0 && !extensions[type];
+    });
+    if (files.length === 0 && !unsupportedImage) return;
+
+    event.preventDefault();
+    if (unsupportedImage) {
+      if (status) status.textContent = "Clipboard image format not supported; use PNG, JPG, GIF, or WebP.";
+      return;
+    }
+
+    if (typeof DataTransfer === "undefined") {
+      if (status) status.textContent = "Clipboard paste is not supported in this browser; use the file picker.";
+      return;
+    }
+
+    var transfer = new DataTransfer();
+    if (input.multiple) {
+      Array.prototype.forEach.call(input.files, function (file) { transfer.items.add(file); });
+      files.forEach(function (file) { transfer.items.add(file); });
+    } else {
+      transfer.items.add(files[0]);
+    }
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    if (status) {
+      status.textContent = "Pasted " + files.length + (files.length === 1 ? " image." : " images.");
+    }
+  });
+
   // Allow server responses with HX-Trigger: closeModals to dismiss open Bootstrap modals.
   document.addEventListener("closeModals", function () {
     if (!window.bootstrap) return;
