@@ -1477,11 +1477,14 @@ func TestExecutionsWorkflowAndPermissions(t *testing.T) {
 	reqRunPage.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "admin-tok"})
 	recRunPage := httptest.NewRecorder()
 	router.ServeHTTP(recRunPage, reqRunPage)
-	if !strings.Contains(recRunPage.Body.String(), `value="Not applicable"`) {
+	if !strings.Contains(recRunPage.Body.String(), `data-status-value="Not applicable"`) {
 		t.Fatal("expected Not applicable execution status option")
 	}
-	if !strings.Contains(recRunPage.Body.String(), `value="Not run" class="v-badge-neutral"`) ||
-		!strings.Contains(recRunPage.Body.String(), `value="Not applicable" class="v-badge-na"`) {
+	runPageBody := recRunPage.Body.String()
+	if !strings.Contains(runPageBody, `data-status-value="Not run"`) ||
+		!strings.Contains(runPageBody, `data-status-class="v-badge-neutral"`) ||
+		!strings.Contains(runPageBody, `data-status-value="Not applicable"`) ||
+		!strings.Contains(runPageBody, `data-status-class="v-badge-na"`) {
 		t.Fatal("expected distinct color classes for Not run and Not applicable statuses")
 	}
 	notApplicableForm := url.Values{"status": {"Not applicable"}, "actual_result": {"Feature disabled in this build"}, "csrf_token": {"eng-csrf"}}

@@ -138,11 +138,33 @@
       <input type="hidden" name="csrf_token" value="{{.Shell.CSRFToken}}" />
       <div>
         <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Execution status <span class="text-danger">*</span></label>
-        <select name="status" required data-execution-status class="form-select form-select-sm {{statusClass .CaseItem.LatestStatus}}" style="height:36px;">
+        <div class="dropdown execution-status-picker" data-execution-status-picker>
+          <input type="hidden" name="status" value="{{.CaseItem.LatestStatus}}" data-execution-status-value />
+          <button type="button"
+                  class="form-control form-control-sm dropdown-toggle execution-status-trigger {{statusClass .CaseItem.LatestStatus}}"
+                  data-bs-toggle="dropdown"
+                  data-execution-status-trigger
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  aria-label="Execution status">
+            <span data-execution-status-label>{{.CaseItem.LatestStatus}}</span>
+          </button>
+          <div class="dropdown-menu w-100 execution-status-menu" role="menu">
           {{range .ExecStatues}}
-          <option value="{{.}}" class="{{statusClass .}}" {{if eq . $.CaseItem.LatestStatus}}selected{{end}}>{{.}}</option>
+            <button type="button"
+                    class="dropdown-item execution-status-option {{statusClass .}}"
+                    data-execution-status-option
+                    data-status-value="{{.}}"
+                    data-status-class="{{statusClass .}}"
+                    role="menuitemradio"
+                    aria-checked="{{if eq . $.CaseItem.LatestStatus}}true{{else}}false{{end}}">
+              <span class="execution-status-dot" aria-hidden="true"></span>
+              <span>{{.}}</span>
+              <span class="execution-status-check" data-status-check aria-hidden="true">{{if eq . $.CaseItem.LatestStatus}}&#10003;{{end}}</span>
+            </button>
           {{end}}
-        </select>
+          </div>
+        </div>
       </div>
       <div>
         <label class="form-label mb-1" style="font-size:12px;font-weight:500;">Actual result <span class="text-danger">*</span></label>

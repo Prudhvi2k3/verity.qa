@@ -9,32 +9,64 @@
     }
   });
 
-  document.addEventListener("change", function (event) {
-    var select = event.target;
-    if (!(select instanceof HTMLSelectElement) || !select.matches("[data-execution-status]")) return;
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    var option = target instanceof Element ? target.closest("[data-execution-status-option]") : null;
+    if (!option) return;
 
-    var classes = {
-      "Not run": "v-badge-neutral",
-      "Not applicable": "v-badge-na",
-      "In progress": "v-badge-progress",
-      "Passed": "v-badge-pass",
-      "Failed": "v-badge-fail",
-      "Blocked": "v-badge-blocked"
-    };
+    var picker = option.closest("[data-execution-status-picker]");
+    if (!picker) return;
+    var value = option.getAttribute("data-status-value") || "";
+    var statusClass = option.getAttribute("data-status-class") || "";
+    var valueInput = picker.querySelector("[data-execution-status-value]");
+    var trigger = picker.querySelector("[data-execution-status-trigger]");
+    var label = picker.querySelector("[data-execution-status-label]");
+    if (!valueInput || !trigger || !label) return;
+
+    valueInput.value = value;
+    label.textContent = value;
     ["v-badge-neutral", "v-badge-na", "v-badge-progress", "v-badge-pass", "v-badge-fail", "v-badge-blocked"].forEach(function (className) {
-      select.classList.remove(className);
+      trigger.classList.remove(className);
     });
-    if (classes[select.value]) select.classList.add(classes[select.value]);
+    if (["v-badge-neutral", "v-badge-na", "v-badge-progress", "v-badge-pass", "v-badge-fail", "v-badge-blocked"].indexOf(statusClass) !== -1) {
+      trigger.classList.add(statusClass);
+    }
+
+    picker.querySelectorAll("[data-execution-status-option]").forEach(function (item) {
+      var selected = item === option;
+      item.setAttribute("aria-checked", selected ? "true" : "false");
+      var check = item.querySelector("[data-status-check]");
+      if (check) check.textContent = selected ? "\u2713" : "";
+    });
+
+    if (window.bootstrap && window.bootstrap.Dropdown) {
+      window.bootstrap.Dropdown.getOrCreateInstance(trigger).hide();
+    }
   });
 
   // Attach pasted clipboard images to the evidence input in the current form.
   document.addEventListener("paste", function (event) {
     var target = event.target;
     var form = target instanceof Element ? target.closest("form") : null;
-    if (!form || !event.clipboardData || !event.clipboardData.items) return;
-
-    var input = form.querySelector('input[type="file"][name="evidence"][data-evidence-paste]');
-    if (!input) return;
+    var input = form && form.querySelector('input[type="file"][name="evidence"][data-evidence-paste]');
+    if (!input) {
+      var activeTarget = document.activeElement;
+      var activeForm = activeTarget instanceof Element ? activeTarget.closest("form") : null;
+      input = activeForm && activeForm.querySelector('input[type="file"][name="evidence"][data-evidence-paste]');
+    }
+    if (!input) {
+      var visibleInputs = Array.prototype.filter.call(
+        document.querySelectorAll('input[type="file"][name="evidence"][data-evidence-paste]'),
+        function (candidate) { return candidate.getClientRects().length > 0; }
+      );
+      if (visibleInputs.length === 1) input = visibleInputs[0];
+      if (visibleInputs.length > 1) {
+        var openModal = document.querySelector(".modal.show");
+        input = openModal && openModal.querySelector('input[type="file"][name="evidence"][data-evidence-paste]');
+      }
+    }
+    if (!input || !event.clipboardData || !event.clipboardData.items) return;
+    form = input.closest("form");
 
     var extensions = {
       "image/png": "png",
