@@ -1,6 +1,38 @@
 // Lightweight client-side shell interactions (sidebar collapse, popovers, search filter, HTMX CSRF).
 // Business data and navigation are driven by Go templates and HTMX.
 (function () {
+  function setThemeMode(theme, persist) {
+    document.documentElement.setAttribute("data-theme", theme);
+    document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
+      var dark = theme === "dark";
+      button.setAttribute("aria-pressed", dark ? "true" : "false");
+      button.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+      button.setAttribute("title", dark ? "Switch to light mode" : "Switch to dark mode");
+      var label = button.querySelector("[data-theme-label]");
+      var moon = button.querySelector('[data-theme-icon="moon"]');
+      var sun = button.querySelector('[data-theme-icon="sun"]');
+      if (label) label.textContent = dark ? "Light mode" : "Dark mode";
+      if (moon) moon.classList.toggle("d-none", dark);
+      if (sun) sun.classList.toggle("d-none", !dark);
+    });
+    if (persist) {
+      try { localStorage.setItem("verity_theme", theme); } catch (e) {}
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    var button = target instanceof Element ? target.closest("[data-theme-toggle]") : null;
+    if (!button) return;
+    event.preventDefault();
+    var theme = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    setThemeMode(theme, true);
+  });
+
+  document.addEventListener("DOMContentLoaded", function () {
+    setThemeMode(document.documentElement.getAttribute("data-theme") || "light", false);
+  });
+
   // Attach per-session CSRF token to all HTMX requests.
   document.addEventListener("htmx:configRequest", function (event) {
     var meta = document.querySelector('meta[name="csrf-token"]');
@@ -42,6 +74,47 @@
     if (window.bootstrap && window.bootstrap.Dropdown) {
       window.bootstrap.Dropdown.getOrCreateInstance(trigger).hide();
     }
+  });
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    var button = target instanceof Element ? target.closest("[data-mention-add]") : null;
+    if (!button) return;
+    var form = button.closest("form");
+    var picker = form && form.querySelector("[data-mention-picker]");
+    var body = form && form.querySelector('textarea[name="body"]');
+    var ids = form && form.querySelector("[data-mention-ids]");
+    var feedback = form && form.querySelector("[data-mention-feedback]");
+    var option = picker && picker.options[picker.selectedIndex];
+    if (!picker || !body || !ids || !option || !option.value) {
+      if (feedback) feedback.textContent = "Choose a teammate first.";
+      return;
+    }
+
+    var mentionID = option.value;
+    var mentionName = option.getAttribute("data-mention-name") || option.textContent.trim();
+    var selectedIDs = ids.value ? ids.value.split(",") : [];
+    if (selectedIDs.indexOf(mentionID) !== -1) {
+      if (feedback) feedback.textContent = "That teammate is already tagged.";
+      return;
+    }
+    var allAlreadySelected = selectedIDs.indexOf("all") !== -1;
+    if (allAlreadySelected && mentionID !== "all") {
+      if (feedback) feedback.textContent = "@all already includes this teammate.";
+      return;
+    }
+    var explicitCount = selectedIDs.filter(function (selectedID) { return selectedID !== "all"; }).length;
+    if (mentionID !== "all" && explicitCount >= 10) {
+      if (feedback) feedback.textContent = "You can tag up to 10 teammates.";
+      return;
+    }
+
+    var currentBody = body.value.replace(/\s+$/, "");
+    body.value = (currentBody ? currentBody + " " : "") + "@" + mentionName + " ";
+    ids.value = selectedIDs.concat([mentionID]).join(",");
+    picker.selectedIndex = 0;
+    if (feedback) feedback.textContent = mentionID === "all" ? "Everyone in this project will be notified." : "Mention added.";
+    body.focus();
   });
 
   // Attach pasted clipboard images to the evidence input in the current form.
@@ -208,6 +281,13 @@
         notifPanel.classList.toggle("d-none");
       });
     }
+    document.addEventListener("htmx:afterSwap", function () {
+      var notifContent = document.getElementById("notif-content");
+      var notifDot = notifBtn && notifBtn.querySelector(".v-notif-dot");
+      if (!notifContent || !notifDot) return;
+      var unread = parseInt(notifContent.getAttribute("data-unread-count") || "0", 10);
+      notifDot.classList.toggle("d-none", !unread || unread < 1);
+    });
     if (notifClose && notifPanel) {
       notifClose.addEventListener("click", function () {
         notifPanel.classList.add("d-none");
